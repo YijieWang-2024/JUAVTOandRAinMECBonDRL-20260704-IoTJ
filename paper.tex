@@ -1,0 +1,812 @@
+\documentclass[lettersize,journal]{IEEEtran}
+\usepackage{amsmath,amsfonts}
+\usepackage{algorithmic}
+\usepackage{algorithm}
+\usepackage{array}
+\usepackage[caption=false,font=normalsize,labelfont=sf,textfont=sf]{subfig}
+\usepackage{textcomp}
+\usepackage{stfloats}
+\usepackage{url}
+\usepackage{verbatim}
+\usepackage{graphicx}
+\usepackage{cite}
+\usepackage{amssymb}
+\usepackage{bbm}
+\newcommand{\acomma}{,\allowbreak\ } 
+\hyphenation{op-tical net-works semi-conduc-tor IEEE-Xplore}
+
+
+\begin{document}
+
+\title{Joint UAV Trajectory Optimization and Resource Allocation in Mobile Edge Computing Based on Decentralized Reinforcement Learning}
+
+\author{Yijie Wang, Lan Tang, \textit{Member, IEEE}, and Ying-Chang Liang, \textit{Fellow, IEEE}
+\thanks{This work was supported by National Natural Science Foundation of China (U25A20393) and Jiangsu Provincial 'Qing Lan Project'. (Corresponding author: Lan Tang.)}
+\thanks{Yijie Wang and Lan Tang are with the School of Electronic Science and Engineering and National Key Laboratory of Transient Impact, Nanjing University, Nanjing 210093, China (e-mail: yijiewang@smail.nju.edu.cn; tanglan@nju.edu.cn).}
+\thanks{Ying-Chang Liang is with the Center for Intelligent Networking and Communications (CINC), University of Electronic Science and Technology of China (UESTC), Chengdu 611731, China (e-mail: liangyc@ieee.org).}
+}
+
+\maketitle
+
+\begin{abstract}
+This paper investigates the unmanned aerial vehicle (UAV)-assisted mobile edge computing, where decentralized Joint Trajectory Planning and Resource Allocation (JTPRA) are optimized to improve computational efficiency. Existing centralized approaches face significant scalability bottlenecks and require global information when addressing the JTPRA problem under dynamic environmental conditions. 
+We formulate the problem as a networked partially observable Markov decision process capturing both partial observability and neighborhood interactions, and propose a decentralized communication-based proximal policy optimization algorithm, termed DC-PPO. DC-PPO conducts decentralized training through neighborhood critics and neighbor message exchange, while enabling decentralized execution with per-UAV policies based on local observations and lightweight one-hop association negotiation. Under standard smoothness and boundedness conditions, we show that the underlying decentralized policy-gradient update of DC-PPO converges to an approximate stationary point.
+%; PPO clipping is adopted only as a practical stabilization mechanism in implementation.
+Finally, simulation results demonstrate that DC-PPO outperforms existing decentralized baselines and achieves performance close to centralized training and decentralized execution methods across different network scenarios.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Mobile edge computing, decentralized reinforcement learning, trajectory optimization, resource allocation.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{W}{ith} the rapid development of the Internet of Things (IoT), mobile devices (MDs) increasingly run compute-intensive applications such as augmented reality, smart navigation, and real-time analytics~\cite{9121738}. However,  the limited computation and battery capacity of MDs often make local execution infeasible. MEC addresses this by offloading tasks to nearby servers, thereby reducing latency and energy consumption. Compared with fixed infrastructures, MEC-enabled unmanned aerial vehicles (UAVs) can provide agile and on-demand services thanks to their mobility and favorable air-to-ground links~\cite{9760711}. In UAV-assisted MEC,  trajectory planning directly affects both communication quality and flying energy, which couples with task offloading and resource allocation decisions. As a result, the joint trajectory planning and resource allocation (JTPRA) problem is high-dimensional and dynamically coupled, and is commonly formulated to balance task latency and system energy consumption~\cite{FANG2024111307, 8756642,8016573,9778241}. 
+
+Existing solutions for the JTPRA problem can be broadly categorized into traditional optimization techniques, single-agent reinforcement learning (SARL), and multi-agent reinforcement learning algorithms (MARL).
+Traditional optimization methods \cite{8895810, 9337915, 8937793, 9122416, 10606273} and SARL approaches \cite{9354996, 9366889, 10381761, 10473128} heavily rely on centralized architecture, which introduces severe scalability bottlenecks and communication overheads in highly dynamic multi-UAV systems. To enable decentralized execution, MARL within the centralized training and decentralized execution (CTDE) framework has been widely adopted.  \cite{9254093} applied multi-agent deep deterministic policy gradient (MADDPG) to maximize the number of offloaded tasks in a hybrid base station-UAV system by optimizing offloading decisions, communication frequency band selection, computation, and caching resources. \cite{10021296} proposed an attention-based multi-agent proximal policy optimization (MAPPO) algorithm for multi-UAV-base-station systems to jointly optimize offloading associations, offloading ratios, UAV trajectories, bandwidth, and computational resources to minimize total energy consumption. \cite{10436877} employed multi-agent twin delayed DDPG (MATD3) to optimize user associations, bandwidth and computational resources to minimize latency and maximize success rate in fixed UAV scenarios. While CTDE enables decentralized execution, it still fundamentally relies on a centralized trainer that has access to global state information during training, which is unavailable in fully decentralized UAV-assisted MEC systems.
+
+Hence, developing MARL algorithms with decentralized training and decentralized execution framework to solve JTPRA becomes critically important. 
+Independent learners (e.g., Independent Q-learning) often suffer from severe non-stationarity because each agent’s effective environment changes with other agents’ policies~\cite{10.5555/3091529.3091572}.
+Federated actor-critic methods~\cite{9426913,10376360} reduce communication by periodically aggregating parameters, but typically require a centralized parameter server.
+Consensus-based actor-critic removes the server by exchanging information among neighbors~\cite{9409695,zhang2018fully}; however, existing analyses assume access to global states, which is not available in decentralized MEC systems. 
+These gaps motivate a communication-based MARL algorithm whose training and execution are both decentralized, and whose analysis is compatible with local observations and neighbor communications.
+
+
+This paper studies a fully decentralized UAV-assisted MEC system under local observability. Since the UAV network can optimize only the MDs that are currently observable within the union UAV coverage, we define the system objective over the currently visible MDs, which jointly captures task execution latency and energy costs.
+We construct the multi-UAV system as a graph structure and model JTPRA as a networked partially observable Markov decision process (N-POMDP), capturing both partial observability and neighborhood interactions. Based on this formulation, we propose a decentralized communication-based proximal policy optimization (DC-PPO) algorithm. During training, UAVs exchange only neighborhood information to construct truncated neighborhood states and compute local advantage estimates, while during execution each UAV selects actions using only its local observation, with only lightweight one-hop message exchange for association negotiation in overlapping coverage regions.
+
+The main contributions of this paper are as follows:
+\begin{enumerate}
+	\item We formulate the large-scale JTPRA problem in multi-UAV MEC as a N-POMDP under a local-observability information structure, which accurately captures partial observability and local interaction property, establishing a foundation for decentralized solutions.
+	
+	\item We propose DC-PPO, a decentralized communication-based MARL solution in which each UAV learns and executes its policy using only local observations and limited neighbor communications, without assuming a central controller in the system. We also analyze the underlying unclipped decentralized policy-gradient core used by DC-PPO and show that this core update reaches an approximate stationary point under standard assumptions.
+	
+	\item We conduct extensive simulation experiments demonstrating that DC-PPO outperforms existing decentralized baseline methods while achieving performance comparable to CTDE methods across different network scales and mobile scenarios.
+\end{enumerate}
+
+The remainder of this paper is organized as follows: Section II presents the system model and the problem formulation. Section III formulates the problem as an N-POMDP and specifies its components. Section IV presents the proposed DC-PPO algorithm and its decentralized implementation. Section V provides numerical results, and Section VI concludes this paper.
+
+\section{System Model and Problem Formulation}
+Fig. 1 illustrates the decentralized multi-UAV assisted MEC system comprising a set of UAVs, denoted as $\mathcal{M} \triangleq \{1, 2, \dots, M\}$, and a set of MDs, represented by $\mathcal{N} \triangleq \{1, 2, \dots, N\}$. Considering the limited computation capacity of MDs, UAVs are deployed to offer MEC services to help MDs accomplish their computational tasks. Each UAV has a service coverage radius $d_{\mathrm{cov}}$ and will complete association decisions and resource allocations for MDs within its coverage. Specifically, MDs within the coverage of only one UAV can choose to either process tasks locally or offload tasks to the corresponding UAV. Since the coverage range of UAVs usually overlaps, MDs in overlapping areas need to decide whether to offload and which UAV to offload to. Additionally, if a MD is not within the coverage of any UAV, its tasks can only be processed locally.
+
+The system operates in slotted time, indexed by the set $\mathcal{T}\triangleq \{1,2,\dots, T\}$, where each slot has a constant duration of $\Delta t$. At slot $t$, each MD $n$ generates a task $H_n^{(t)}=(D_n^{(t)},C_n^{(t)},\Gamma_n^{(t)})$ sampled from an i.i.d. distribution, where $D_n^{(t)}$, $C_n^{(t)}$, and $\Gamma_n^{(t)}$ denote the task size, required CPU cycles, and delay requirement, respectively. We assume that the UAV network maintains fine-grained states only for the MDs that are currently covered by at least one UAV. We define the visible MD set as $\mathcal{V}_t \triangleq \{n\in\mathcal{N}: \exists i\in\mathcal{M},\ \|u_{n}^{(t)}-u_{i}^{(t)}\|\le d_{\mathrm{cov}}\}$, where $u_{n}^{(t)}$ and $u_{i}^{(t)}$ denote the horizontal locations of MD $n$ and UAV $i$, respectively, and $d_{\mathrm{cov}}$ is the service coverage radius. For $n\in \mathcal{V}_t$, the mobility of MD $n$ follows a truncated Gauss-Markov model while it remains visible. When $n\notin \mathcal{V}_t$, the UAV network no longer tracks its detailed state. If an MD later appears in the union coverage again, it is treated as a newly observed MD, whose current motion state is generated i.i.d. from a fixed distribution, independent of the past history. Under this modeling choice, the aggregated observable system state admits a Markov representation.
+
+\begin{figure}[!t]
+	\centering
+	\includegraphics[width=0.48\textwidth]{fig1.png}
+	\caption{UAV-assisted MEC system.}
+	\label{system model}
+\end{figure}
+
+%\vspace{-0.3cm}
+\subsection{UAV Movement Model}
+Each UAV $i \in \mathcal{M}$ is assumed to fly at a fixed altitude $L$. The 2D coordinates of UAV $i$ at time $t$ are denoted by $u_i^{(t)} = (x_i^{(t)}, y_i^{(t)})$. The horizontal flight angle $\tilde{\alpha}_i^{(t)}$ and distance $\tilde{d}_i^{(t)}$ for UAV $i$ during time slot $t$ are constrained as $0 \leq \tilde{\alpha}_i^{(t)} \leq 2\pi$ and $\quad 0 \leq \tilde{d}_i^{(t)} \leq d_{\max}$, where $d_{\max}$ is the maximum allowable flight distance per time slot. Using Cartesian coordinates, the horizontal position of UAV $i$ at time slot $t+1$ is determined by
+\begin{equation}
+	\left\{\begin{array}{l}
+		x_i^{(t+1)} = x_i^{(t)} + \tilde{d}_i^{(t)} \cdot \cos\left(\tilde{\alpha}_i^{(t)}\right) \\
+		y_i^{(t+1)} = y_i^{(t)} + \tilde{d}_i^{(t)} \cdot \sin\left(\tilde{\alpha}_i^{(t)}\right).
+	\end{array}\right.
+\end{equation}
+To prevent collisions, the Euclidean distance between any two UAVs must meet a minimum safe distance requirement:
+\begin{equation}
+	\| u_m^{(t)} - u_i^{(t)} \| > d_{\text{col}}, \quad \forall i,m \in \mathcal{M}, i \neq m, \forall t \in \mathcal{T}.
+	\label{collision}
+\end{equation} 
+Additionally, each UAV moves within a defined rectangular area with $0 \leq x_i^{(t)} \leq x_{\max}$ and $0 \leq y_i^{(t)} \leq y_{\max}$.
+
+The propulsion power consumption of UAV $i$ when flying at velocity magnitude $v_i^{(t)} = \tilde{d}_i^{(t)}/\Delta t$, denoted as $P_i(v_i^{(t)})$, is modeled as $P_i(v_i^{(t)}) = P_{1}\cdot(1 + \frac{3{v_i^{(t)}}^{2}}{v_{\mathrm{tip}}^{2}}) + \frac{1}{2}P_2{v_i^{(t)}}^{3} + \qquad \quad P_{3}\cdot\left(\sqrt{1 + \frac{{v_i^{(t)}}^4}{4v_{0}^{4}}} -  \frac{{v_i^{(t)}}^{2}}{2v_{0}^{2}}\right)^{1/2}$, where $P_1$, $P_2$, $P_3$, $v_\mathrm{tip}$ and $v_0$ are constants related to UAV configuration\cite{9897000}. The flight energy consumption during time slot $t$ is $E_i^{\mathrm{fly},(t)} = P_i(v_i^{(t)}) \Delta t$.
+
+%\vspace{-0.2cm}
+\subsection{Local and Offloading Computation Model}
+For task $\mathcal{H}_n^{(t)}$ executed locally, the computation latency is $\tau_n^{\mathrm{lo}, (t)}=\frac{C_n^{(t)}}{f_n}$, where $f_{n}$ (in cycles/s) denotes CPU frequency (computing capability) of MD $n$.
+The corresponding energy consumption is $E_n^{\mathrm{lo}, (t)} = (f_{n})^2 k_{\mathrm{lo}} C_n^{(t)}$ where $k_{\mathrm{lo}}$ is the effective switched-capacitance coefficient and $(f_{n})^2 k_{\mathrm{lo}}$ represents the energy consumed per CPU cycle (in J/cycle) \cite{10473128}.
+
+For a task to be offloaded from MD $n$ to UAV server $i$, the MD must be within the UAV's coverage, i.e.,
+\begin{equation}
+	d_{ni}^{(t)} = \sqrt{(x_{i}^{(t)} - \tilde{x}_{n}^{(t)})^{2} + (y_{i}^{(t)} - \tilde{y}_{n}^{(t)})^{2}} \leq d_{\mathrm{cov}},
+\end{equation}
+where $(\tilde{x}_n^{(t)}, \tilde{y}_n^{(t)})$ denotes the horizontal coordinates of MD $n$. The service radius $d_{\mathrm{cov}} = L \cdot \tan(\vartheta_{\text{max}})$ where $\vartheta_{\mathrm{max}}$ is the maximum antenna tilt angle of UAV. The air-to-ground channel between UAV $i$ and MD $n$ is characterized by probabilistic line-of-sight (LoS) and non-line-of-sight (NLoS) conditions\cite{6863654}. The probability of a LoS link between UAV $i$ and MD $n$ at time slot $t$ is 
+\begin{equation}
+	\text{P}^{\text{LoS}, (t)}_{ni} = \frac{1}{1 + a \exp(-b(\theta_{ni}^{(t)} - a))},
+\end{equation}
+where $a$ and $b$ are environment-dependent parameters, and $\theta_{ni}^{(t)} = \frac{180}{\pi} \arcsin\left(\frac{L}{\sqrt{{d_{ni}^{(t)}}^2 + L^2} }\right)$. The probability of an NLoS link is $\text{P}^{\mathrm{NLoS}, (t)}_{ni} = 1 - \text{P}^{\mathrm{LoS}, (t)}_{ni}$.
+The average path loss for LoS and NLoS links is expressed in dB as:
+\begin{equation}
+	\begin{cases}
+		\text{PL}^{\mathrm{LoS}, (t)}_{ni} &= 20 \log_{10}\left(\frac{4\pi f_c \sqrt{{d_{ni}^{(t)}}^2 + L^2}}{c}\right) + \eta_{\mathrm{LoS}} \\
+		\text{PL}^{\mathrm{NLoS}, (t)}_{ni} &= 20 \log_{10}\left(\frac{4\pi f_c \sqrt{{d_{ni}^{(t)}}^2 + L^2}}{c}\right) + \eta_{\mathrm{NLoS}},
+	\end{cases}
+\end{equation}
+where $f_c$ is the carrier frequency, $c$ is the speed of light, and $\eta_{\mathrm{LoS}}$ and $\eta_{\mathrm{NLoS}}$ are the additional average path-losses. The overall average path loss is\cite{6863654}:
+\begin{equation}
+	\text{PL}_{ni}^{(t)} = \text{P}^{\mathrm{LoS}, (t)}_{ni} \cdot \text{PL}^{\mathrm{LoS}, (t)}_{ni} + \text{P}^{\mathrm{NLoS}, (t)}_{ni} \cdot \text{PL}^{\mathrm{NLoS}, (t)}_{ni}.
+\end{equation}
+
+It is assumed that each UAV server employs Frequency Division Multiple Access (FDMA) to serve its associated MDs, and each UAV operates on different frequency bands. The achievable uplink data rate is:
+\begin{equation}
+	R_{ni}^{(t)} = \tilde{B}_{ni}^{(t)} \log_{2} \left( 1 + \frac{P_{tx} \cdot 10^{-\frac{\text{PL}_{ni}^{(t)}}{10}}}{N_0 \tilde{B}_{ni}^{(t)}} \right),
+\end{equation}
+where $\tilde{B}_{ni}^{(t)}$ denote the uplink bandwidth allocated by UAV $i$ to MD $n$, $P_{tx}$ is the transmission power of MD, and $N_0$ is the noise power spectral density.
+
+For task $\mathcal{H}_n^{(t)}$ offloaded to UAV $i$, the uplink transmission latency is $\tau_{ni}^{\mathrm{tr},(t)} = \frac{D_n^{(t)}}{R_{ni}^{(t)}}$, and the corresponding energy consumption is $E_{ni}^{\mathrm{tr},(t)} = P_{tx} \tau_{ni}^{\mathrm{tr},(t)}$. Upon reception, UAV $i$ executes $\mathcal{H}_n^{(t)}$ using allocated CPU frequency $\tilde{f}_{ni}^{(t)}$, resulting in $\tau_{ni}^{\mathrm{ex},(t)} = \frac{C_n^{(t)}}{\tilde{f}_{ni}^{(t)}}$ and $E_{ni}^{\mathrm{ex},(t)} = k_{\mathrm{se}}  C_n^{(t)}(\tilde{f}_{ni}^{(t)})^2$ where $k_{\mathrm{se}}$ is the UAV server's effective capacitance coefficient. Typically, $k_\mathrm{se} < k_\mathrm{lo}$, so executing tasks on the UAV can be more energy-efficient than local computing. After execution, the result is returned to the MD. Consistent with common practice, the downlink latency is negligible due to the typically small result size.
+
+Thus, total delay for offloading task $\mathcal{H}_n^{(t)}$ to UAV $i$ is $\tau_{ni}^{\mathrm{off},(t)} = \tau_{ni}^{\mathrm{tr},(t)} + \tau_{ni}^{\mathrm{ex},(t)}$, and the total energy consumption is $E_{ni}^{\mathrm{off},(t)} = E_{ni}^{\mathrm{tr},(t)} + E_{ni}^{\mathrm{ex},(t)}$.
+
+%\vspace{-0.2cm}
+\subsection{Problem Formulation}
+Since the MD's task can only be processed locally or offloaded to one of the UAVs, the device association variables must satisfy:
+\begin{equation}
+	\tilde{\psi}_{n0}^{(t)} + \sum_{i=1}^{M} \tilde{\psi}_{ni}^{(t)} = 1, \forall n\in\mathcal{N},
+	\label{association}
+\end{equation}
+where $\tilde{\psi}_{n0}^{(t)} = 1$ indicates local execution, and $\tilde{\psi}_{ni}^{(t)} = 1$ indicates offloading to UAV $i$.
+
+Based on the previous analysis, the total delay for task $\mathcal{H}_n^{(t)}$ is 
+$\tau_n^{(t)} = \tilde{\psi}_{n0}^{(t)} \tau_n^{\mathrm{lo}, (t)} + \sum_{i=1}^{M} \tilde{\psi}_{ni}^{(t)} \tau_{ni}^{\mathrm{off}, (t)}$, and the total energy is $E_n^{(t)} = \tilde{\psi}_{n0}^{(t)} E_n^{\mathrm{lo}, (t)} + \sum_{i=1}^{M} \tilde{\psi}_{ni}^{(t)} E_{ni}^{\mathrm{off}, (t)}$.
+
+Task service delay and energy consumption are two primary metrics in UAV-assisted MEC. Following \cite{10381761}, we define task utility as a function of the task's total delay $\tau_n^{(t)}$ and allowed delay threshold $\Gamma_n^{(t)}$
+\begin{equation}
+	U_n^{(t)} = 
+	\begin{cases}
+		\beta_\mathrm{{task}}(\Gamma_n^{(t)} - \tau_n^{(t)}), & \tau_n^{(t)} \leq \Gamma_n^{(t)},  \\
+		- \delta_\mathrm{{pen}}, & \tau_n^{(t)} > \Gamma_n^{(t)},
+	\end{cases}
+\end{equation}
+where $\beta_\mathrm{{task}} >0$ is the reward coefficient for timely completion and $\delta_\mathrm{{pen}}>0$ is the penalty magnitude for deadline violation. We then define the per-slot system gain over the visible MD set $\mathcal{V}_t$ as
+\begin{equation}
+	F^{(t)} = \sum_{n\in\mathcal{V}_t}U_n^{(t)} - \lambda_{\mathrm{ene}}\left(\sum_{n\in\mathcal{V}_t}E_n^{(t)} + \sum_{i=1}^{M}E_i^{\mathrm{fly}, (t)}\right),
+	\label{system_gain}
+\end{equation}
+where $\lambda_{\mathrm{ene}}$ is the weight factor, which can be adjusted based on specific system requirements. Under the considered fully decentralized information structure, $F^{(t)}$ is defined exclusively over $\mathcal{V}_t$. Only the MDs in $\mathcal{V}_t$ are observable and therefore controllable by the UAV network. MDs outside $\mathcal{V}_t$ execute their tasks locally and are excluded from $F^{(t)}$, since their states and actions are unobservable to UAVs and thus cannot be optimized.
+
+Consequently, we seek a joint policy that maximizes the expected discounted sum of per-slot system gains by optimizing UAVs' flying actions $\mathbf{U}^{(t)} = \{\tilde{\alpha}_i^{(t)}, \tilde{d}_i^{(t)}, \forall i \in \mathcal{M}\}$ and, for currently visible MDs $n\in\mathcal{V}_t$, task offloading decisions $\tilde{\boldsymbol{\Psi}}^{(t)} = \{\tilde{\psi}_{n0}^{(t)}, \tilde{\psi}_{ni}^{(t)}\}$, uplink bandwidth allocation $\tilde{\mathbf{B}}^{(t)} = \{\tilde{B}_{ni}^{(t)}\}$, and UAV computation resource allocation $\tilde{\mathbf{F}}^{(t)} = \{\tilde{f}_{ni}^{(t)}\}$, subject to the practical constraints below. 
+Specifically,
+\begin{equation}
+	\begin{aligned}
+		\quad \quad &\max_{\mathbf{U},\tilde{\boldsymbol{\Psi}},\tilde{\mathbf{B}},\tilde{\mathbf{F}}}\quad
+		\mathbb{E}\Big[\sum_{t=0}^{\infty}\gamma^{t} F^{(t)}\Big] \\
+		\text{s.t.} & (\ref{collision}), (\ref{association}),  \\
+		&C3: 0 \leq \tilde{\alpha}_i^{(t)} \leq 2\pi,\ \forall i \in \mathcal{M}\\
+		&C4: 0 \leq \tilde{d}_i^{(t)} \leq d_{\max},\ \forall i \in \mathcal{M}\\
+		&C5: \tilde{\psi}_{ni}^{(t)} \in \{0,1\} , \forall n \in \mathcal{V}_t, i \in \mathcal{M}\\
+		&C6: d_{ni}^{(t)} \leq d_{\mathrm{cov}}, \quad \forall \tilde{\psi}_{ni}^{(t)}=1 \\
+		&C7: 0\leq\sum_{n\in\mathcal{V}_t}\tilde{\psi}_{ni}^{(t)}\tilde{f}_{ni}^{(t)} \leq f_i^{\mathrm{max}}, \forall i \in \mathcal{M} \\
+		&C8: 0\leq\sum_{n\in\mathcal{V}_t}\tilde{\psi}_{ni}^{(t)}\tilde{B}_{ni}^{(t)} \leq B_i^{\mathrm{max}}, \forall i \in \mathcal{M} \\
+	\end{aligned},
+	\label{optimization problem}
+\end{equation}
+where $\gamma$ is the discount factor, and constraints C3 and C4 represent the flight mobility constraints. C5 and C6 specify that an association can be activated only when MD $n$ is located within UAV $i$’s coverage. Furthermore, C7 and C8 denote the computational and bandwidth resource allocation constraints, where $f_i^{\mathrm{max}}$ and $B_i^{\mathrm{max}}$ represent the maximum available resources. The expectation is taken over the randomness in MD mobility and task dynamics.
+Problem (\ref{optimization problem}) is a high-dimensional mixed-integer nonconvex control problem.
+
+\section{N-POMDP Formulation for Problem (\ref{optimization problem})}
+This section reformulates problem ($\ref{optimization problem}$) as a networked extension of a POMDP, which will be solved using a decentralized MARL method.
+
+The UAV-assisted MEC system evolves over slotted time. The next system state and reward depend only on the current system state and the executed joint actions. Meanwhile, each UAV operates under partial observability due to the limited coverage radius $d_{\mathrm{cov}}$, and must make decisions based on locally observed information.
+Conventional CTDE methods, such as MAPPO and MATD3, require centralized access to global information during training, which is unavailable in our considered system without a central controller.
+To address this challenge, we enable inter-UAV communication and formulate a networked POMDP, which establishes the foundation for our subsequent decentralized solution.
+
+\subsection{Interaction Graph and Communication Range}
+In the N-POMDP, UAVs are coupled through a time-varying \emph{interaction graph} that captures cross-slot coupling. First, the per-slot reward of UAV $i$ depends only on UAVs that currently have overlapping coverage with UAV $i$, because only these UAVs compete for the same visible MDs in the association decisions and local reward assignments. Second, the individual state of UAV $i$ at slot $t+1$ depends on visible MDs currently observed by nearby UAVs at slot $t$, since these MDs may enter UAV $i$'s coverage at the next slot due to the combined mobility of both MDs and UAVs.
+
+To distinguish these two effects, define the reward-coupling neighborhood
+\begin{equation}
+	\mathcal{O}_{i,t}
+	\triangleq
+	\left\{
+	j\in\mathcal{M}:
+	\|u_i^{(t)}-u_j^{(t)}\|\le 2d_{\mathrm{cov}}
+	\right\}\cup\{i\},
+\end{equation}
+since only UAVs with overlapping coverage at slot $t$ can affect UAV $i$'s immediate task reward. Next, let $d^{MD}_{\max}$ denote an upper bound on the one-slot displacement of any MD. Then define the one-step state-predecessor neighborhood
+\begin{equation}
+	\mathcal{X}_{i,t}
+	\triangleq
+	\left\{
+	j\in\mathcal{M}:
+	\|u_i^{(t)}-u_j^{(t)}\|\le
+	2d_{\mathrm{cov}}+d_{\max}+d^{MD}_{\max}
+	\right\}\cup\{i\},
+\end{equation}
+because an MD visible to UAV $j$ at slot $t$ may become visible to UAV $i$ at slot $t+1$ after at most $d^{MD}_{\max}$ movement of MD and at most $d_{\max}$ movement of UAV $i$.
+
+For subsequent analysis and critic aggregation, we use the following unified one-hop interaction neighborhood:
+\begin{equation}
+	\mathcal{M}^1_{i,t} \triangleq \mathcal{O}_{i,t}\cup \mathcal{X}_{i,t}
+	=
+	\Big\{ j\in\mathcal{M}: \|u_{i}^{(t)}-u_{j}^{(t)}\|\le L_1 \Big\}\cup\{i\},
+	\label{onehop_neighbor}
+\end{equation}
+where$L_1 \triangleq 2d_{\mathrm{cov}}+d_{\max}+d^{MD}_{\max}$. Since $\mathcal{O}_{i,t}\subseteq \mathcal{X}_{i,t}$, this unified neighborhood is a conservative one-hop superset that upper-bounds both immediate reward coupling and one-step state-transition coupling. As shown in Fig. \ref{system model}, UAVs $1$, $2$, $3$, $5$, and $6$ constitute the one-hop interaction neighbors of UAV $4$ in the network topology.
+
+Treat the communication radius $d_{\mathrm{com}}$ as a design parameter and define
+\begin{equation}
+	\kappa \triangleq \left\lfloor \frac{d_{\mathrm{com}}}{L_1} \right\rfloor,
+	\label{kappa_def}
+\end{equation}
+and $d_\kappa \triangleq \kappa L_1 \le d_{\mathrm{com}}$. Accordingly, we define the $\kappa$-step influence set used for information aggregation as
+\begin{equation}
+	\mathcal{M}_{i,t}^{\kappa}\triangleq
+	\Big\{j\in\mathcal{M}:\|u_i^{(t)}-u_j^{(t)}\|\le d_\kappa\Big\}\cup\{i\}.
+	\label{geom_kappa}
+\end{equation}
+$\mathcal{M}_{i,t}^{\kappa}$ is a conservative geometric superset of the UAVs whose current local information may affect UAV $i$'s reward sequence over the next $\kappa$ slots. Since $d_\kappa \le d_{\mathrm{com}}$, UAV $i$ can directly exchange summary messages with all UAVs in $\mathcal{M}_{i,t}^{\kappa}$ within one communication round.
+
+Finally, we define the set of covering UAVs for each MD $n$ as $\mathcal{C}_n^{(t)} \triangleq \left\{ m\in\mathcal{M} : \|u_m^{(t)}-u_n^{(t)}\|\le d_{\mathrm{cov}} \right\}$.
+
+\subsection{N-POMDP Definition and Components}
+\textbf{Definition: }The N-POMDP is defined by the tuple $(\mathcal{M}, {\mathcal{G}_t(\mathcal{M}, \mathcal{E}_t)}_{t \geq 0}, \{\mathcal{S}_i, \mathcal{A}_i, R_i\}_{i \in \mathcal{M}}, P, \gamma)$, where $\mathcal{G}_t(\mathcal{M},\mathcal{E}_t)$ is the time-varying undirected interaction graph, and an edge exists between one-hop interaction neighbors defined in (\ref{onehop_neighbor}). Here, $\mathcal{S}_i$ and $\mathcal{A}_i$ denote UAV $i$'s individual state and action spaces.  
+Due to partial observability, $s_{i,t}\in\mathcal{S}_i$ can also be interpreted as UAV $i$'s local observation/state induced by the limited coverage radius $d_{\mathrm{cov}}$; we use the term ``individual state'' for convenience.
+For each slot $t$, let $s_t \triangleq (s_{1,t}, s_{2,t}, \dots, s_{M,t}) \in \mathcal{S}^g := \mathcal{S}_1 \times \mathcal{S}_2 \times \dots \times \mathcal{S}_M$ be the global state, and let $\tilde{a}_t \triangleq (\tilde{a}_{1,t}, \tilde{a}_{2,t}, \dots, \tilde{a}_{M,t}) \in \mathcal{A}^g := \mathcal{A}_1 \times \mathcal{A}_2 \times \dots \times \mathcal{A}_M$ be the executed joint action. The system transition kernel $P: \mathcal{S}^g \times \mathcal{A}^g \times \mathcal{S}^g \rightarrow [0,1]$ defines the state transition probability $P(s_{t+1}\mid s_t,\tilde a_t)$. Under the model described in Sec.~II, the process $s_t$ satisfies the Markov property:
+\begin{equation}
+	P(s_{t+1}\mid s_{0:t},\tilde a_{0:t})=P(s_{t+1}\mid s_t,\tilde a_t).
+	\label{markov_property_global}
+\end{equation}
+We adopt the standard team-reward formulation and define the global team reward associated with the objective over the currently visible MDs as the average of individual rewards, i.e., $R(s_t,\tilde a_t)\triangleq \frac{1}{M}\sum_{i=1}^{M}R_i(s_t,\tilde a_t)$.
+
+\textit{1) Individual State: }The individual state of UAV $i$ at slot $t$ is
+$s_{i,t} = \left\{s_{i,uav}^{(t)}, s_{i,md}^{(t)}\right\}$, where $s_{i,uav}^{(t)}$ denotes the current positions of UAV $i$. Define the locally visible MD set of UAV $i$ at slot $t$ as $\Lambda_i^{(t)} \triangleq \left\{ n\in\mathcal{N}:\|u_n^{(t)}-u_i^{(t)}\|\le d_{\mathrm{cov}} \right\}$. $s_{i,md}^{(t)}$ contains information of MDs in $\Lambda_i^{(t)}$, including their identifiers, positions, velocities, channel gains to UAV $i$, and task parameters $(D_n^{(t)}, C_n^{(t)}, \Gamma_n^{(t)})$. Time-invariant system parameters (e.g., $M$, $N$, $x_{\max}$ and $y_{max}$) are treated as known constants and are not included in $s_{i,t}$.
+
+\textit{2) Individual Action and Post-Processing: }The executed action of UAV $i$ at slot $t$ is a hybrid action $\tilde{a}_{i,t}=\{\tilde{\alpha}_i^{(t)}\acomma \tilde{d}_i^{(t)}\acomma 
+\tilde{\psi}_{1i}^{(t)}, \dots , \tilde{\psi}_{|\Lambda_i^{(t)}|i}^{(t)}\acomma
+\tilde{B}_{1i}^{(t)}, \dots , \tilde{B}_{|\Lambda_i^{(t)}|i}^{(t)}\acomma
+\tilde{f}_{1i}^{(t)}, \dots , \tilde{f}_{|\Lambda_i^{(t)}|i}^{(t)}\}$, where $|\Lambda_i^{(t)}|$ denotes the number of MDs within UAV $i$'s coverage.
+
+Since directly generating such a hybrid action by a neural policy is challenging. 
+We therefore let the actor output a continuous \textit{raw action} $a_{i,t} = \{\alpha_i^{(t)}\acomma d_i^{(t)}\acomma  \psi_{1i}^{(t)}, \ldots, \psi_{|\Lambda_i^{(t)}|i}^{(t)}, B_{1i}^{(t)}, \ldots, B_{|\Lambda_i^{(t)}|i}^{(t)}, f_{1i}^{(t)}, \ldots,  f_{|\Lambda_i^{(t)}|i}^{(t)}\}$, where each component is normalized to $[0,1]$ and sampled from the individual policy $\pi_{\theta_i}(a_{i,t}\mid s_{i,t})$ with parameter $\theta_i\in\Theta_i$. A deterministic post-processing module then maps the raw action to the executed action: $\tilde a_t = \mathcal{P}(a_t)$. This module has no trainable parameters and is treated as part of the environment dynamics.
+
+For each currently visible MD $n\in\mathcal{V}_t$, each covering UAV $i\in\mathcal{C}_n^{(t)}$ computes a local association score $\psi_{ni}^{(t)}\in[0,1]$ and exchanges only the pair $(n,\psi_{ni}^{(t)})$ with one-hop interaction neighbors that may cover the same MD. The final binary association decision satisfying (\ref{association}) is determined as 
+\begin{equation}
+	\tilde{\psi}_{ni}^{(t)} = \begin{cases}1, & \text{if } i = \arg \max_{m \in  \mathcal{C}_n^{(t)}} \psi_{nm}^{(t)} \text{ and }  \psi_{ni}^{(t)}>\psi_{\min}, \\
+		0, & \text{otherwise},
+	\end{cases}
+	\label{assication_negotiation}
+\end{equation}
+where $\psi_{\min}$ is a fixed threshold (e.g., $\psi_{\min}=0.5$). If $\tilde{\psi}_{ni}^{(t)}=0$ for all $i\in \mathcal{C}_n^{(t)}$, the task of MD $n$ is executed locally, i.e., $\tilde{\psi}_{n0}^{(t)}=1$. Given the binary association, we normalize raw continuous output $B_{ni}^{(t)}$ to final allocation $\tilde{B}_{ni}^{(t)}$:
+\begin{equation}
+	\tilde{B}_{ni}^{(t)} =
+	\begin{cases}
+		\dfrac{\tilde{\psi}_{ni}^{(t)} B_{ni}^{(t)}}{\sum_{k=1}^{|\Lambda_i^{(t)}|}\tilde{\psi}_{ki}^{(t)} B_{ki}^{(t)}} B_i^{\max}, & \text{if } \sum_{k=1}^{|\Lambda_i^{(t)}|}\tilde{\psi}_{ki}^{(t)} B_{ki}^{(t)} > 0,\\[1.2ex]
+		0, & \text{otherwise}.
+	\end{cases}
+\end{equation}
+Similarly, the raw computation outputs are projected to
+\begin{equation}
+	\tilde{f}_{ni}^{(t)} =
+	\begin{cases}
+		\dfrac{\tilde{\psi}_{ni}^{(t)} f_{ni}^{(t)}}{\sum_{k=1}^{|\Lambda_i^{(t)}|}\tilde{\psi}_{ki}^{(t)} f_{ki}^{(t)}} f_i^{\mathrm{max}}, & \text{if } \sum_{k=1}^{|\Lambda_i^{(t)}|}\tilde{\psi}_{ki}^{(t)} f_{ki}^{(t)} > 0,\\[1.2ex]
+		0, & \text{otherwise}.
+	\end{cases}
+\end{equation}
+Lastly, UAV $i$ scales its raw flight actions $\alpha_i^{(t)}$ and $d_i^{(t)}$ from $[0, 1]$ to obtain the executed flight actions $\tilde{\alpha}_i^{(t)} \in [0, 2\pi]$ and $\tilde{d}_i^{(t)} \in [0, d_{\max}]$. 
+
+\textit{Remark: }Given UAV/MD locations at a slot, device association and resource allocation can be viewed as a per-slot mixed-integer nonlinear program. Solving this problem online in a decentralized manner typically requires multiple rounds of local optimization and message passing among UAVs. To enable real-time online control, we instead learn an end-to-end policy that outputs the joint action.
+
+\textit{3) Individual Reward: }We define the individual reward of UAV $i$ at slot $t$ as:
+\begin{equation}
+	R_{i,t} = R^{\mathrm{task}}_{i,t} + R^{\mathrm{fly}}_{i,t} 	+ R^{\mathrm{col}}_{i,t}
+\end{equation}
+\begin{itemize}
+	\item{Task execution reward: }$R^{\mathrm{task}}_{i,t} = \sum_{n \in \Lambda_i^{(t)}} \big[\tilde{\psi}_{ni}^{(t)} + \tilde{\psi}_{n0}^{(t)} \mathcal{I}(i=\arg \min_{m \in  \mathcal{C}_{n}^{(t)}} d_{nm}^{(t)} )\big]\big[U_n^{(t)} - \lambda_\mathrm{ene} \cdot E_n^{(t)}\big]$, where $\mathcal{I}(\cdot)$ is the indicator function. This local credit-assignment rule ensures that each task within the union coverage contributes to exactly one UAV reward: if MD $n$ is offloaded, its utility is assigned to the serving UAV; if it is executed locally, its utility is assigned to the nearest covering UAV. 
+	\item{Flight penalty: }$R^{\mathrm{fly}}_{i,t} = - \lambda_{\mathrm{ene}} E_i^{\mathrm{fly},(t)}$.
+	\item{Collision penalty: }$R^{\mathrm{col}}_{i,t} = -\mu_{\mathrm{col}} \sum_{m \in \mathcal{M}_{i,t}^1 \backslash \{i\}}  \mathcal{I} \big( \| u_m^{(t)} - u_i^{(t)}\|  \leq d_{\mathrm{col}}\big)$, where $\mu_{\mathrm{col}}$ is a weighting coefficient.
+\end{itemize}
+
+For notational simplicity, denote the one-hop neighborhood state and action collections by $s_{\mathcal{M}_{i,t}^{1},t}\triangleq \{s_{j,t}\}_{j\in\mathcal{M}_{i,t}^{1}}$,
+$a_{\mathcal{M}_{i,t}^{1},t}\triangleq \{a_{j,t}\}_{j\in\mathcal{M}_{i,t}^{1}}$, and
+$\tilde a_{\mathcal{M}_{i,t}^{1},t}\triangleq \{\tilde a_{j,t}\}_{j\in\mathcal{M}_{i,t}^{1}}$. Based on system model and the one-hop interaction neighbor structure in (\ref{onehop_neighbor}), the N-POMDP admits the following local dependence properties. 
+
+\textbf{Property 1: }The one-step transition of UAV $i$'s individual state depends only on its one-hop interaction neighborhood, i.e.,
+\begin{equation}
+	P(s_{i,t+1}\mid s_t,a_t)=P\big(s_{i,t+1}\mid s_{\mathcal{M}_{i,t}^1,t},a_{\mathcal{M}_{i,t}^1,t}\big).
+\end{equation}
+\emph{Reason:} The next location of UAV $i$ is determined by its own flight action processed by post-processing module. In addition, any MD that may newly appear in UAV $i$'s individual state at slot $t{+}1$ must either (i) be propagated from a visible MD currently observed by some UAV within the one-hop radius, or (ii) be a newly generated MD that enters the union coverage exogenously at slot $t+1$.
+
+\textbf{Property 2: }UAV $i$'s individual reward at slot $t$ depends only on the one-hop interaction neighborhood states and the raw actions involved in post-processing, i.e.,
+\begin{equation}
+	R_i(s_t,a_t)=R_i\big(s_{\mathcal{M}_{i,t}^1,t},a_{\mathcal{M}_{i,t}^1,t}\big).
+\end{equation}
+\emph{Reason:} The task reward is coupled only through current overlapping coverage, because only UAVs that jointly cover the same visible MD can compete in the association and local credit-assignment steps. The collision shaping term is also local by construction. Therefore, UAVs outside $\mathcal{M}_{i,t}^{1}$ cannot affect UAV $i$'s immediate reward.
+
+\section{Proposed approach: DC-PPO}
+This section presents the proposed DC-PPO algorithm. We first introduce the reinforcement learning preliminaries, and then detail the decentralized actor-critic learning procedure enabled by $\kappa$-hop neighborhood critics and decentralized global-normalized advantage averaging.
+
+\subsection{Reinforcement Learning Framework}
+We use $\theta = (\theta_1, \dots, \theta_M)$ to denote all local policy parameters. Each UAV $i$ outputs a continuous \emph{raw} action $a_{i,t}\sim \pi_{\theta_i}(\cdot\mid s_{i,t})$, and the joint raw policy factorizes as
+$\pi_{\theta}(a_t \mid s_t)=\prod_{i=1}^{M} \pi_{\theta_i}(a_{i,t} \mid s_{i,t})$.
+The environment executes a hybrid action $\tilde a_t=\mathcal{P}(a_t)$ through the deterministic post-processing module in Sec.~III. For notational convenience, we write the team reward as $R(s_t,a_t)\triangleq R(s_t,\mathcal{P}(a_t))$ and similarly $R_i(s_t,a_t)\triangleq R_i(s_t,\mathcal{P}(a_t))$.
+
+The value function is defined as
+\begin{equation}
+	\begin{aligned}
+		V_{\pi_{\theta}}(s) &=\mathbb{E}_{\pi_{\theta}}\left[\sum_{t=0}^{\infty} \gamma^t R\left(s_t, a_t\right) \mid s_0=s\right] \\
+		&=\frac{1}{M} \sum_{i=1}^M \mathbb{E}_{\pi_{\theta}}\left[\sum_{t=0}^{\infty} \gamma^t R_i\left(s_t, a_t\right) \mid s_0=s\right] \\
+		&:=\frac{1}{M} \sum_{i=1}^M V_{i,\pi_{\theta}}(s).
+	\end{aligned}
+	\label{V factor}
+\end{equation}
+And the action-value function is defined as:
+\begin{equation}
+	\begin{aligned}
+		Q_{\pi_{\theta}}(s,a) &=\mathbb{E}_{\pi_{\theta}}\left[\sum_{t=0}^{\infty} \gamma^t R\left(s_t, a_t\right) \mid s_0=s,a_0=a\right] \\
+		&:=\frac{1}{M} \sum_{i=1}^M Q_{i, \pi_{\theta}}(s, a).
+	\end{aligned}
+	\label{Q factor}
+\end{equation}
+The advantage function is defined as $A_{\pi_\theta}(s,a)=Q_{\pi_\theta}(s,a)-V_{\pi_\theta}(s):=\frac{1}{M}\sum_{i=1}^M A_{i,\pi_\theta}(s,a)$.
+
+We define the expected discount return as
+\begin{equation}
+	J(\theta) = \mathbb{E}_{s \sim d_{\pi_\theta}^0(s)}\left[V_{\pi_\theta}(s)\right],
+\end{equation}
+where $d_{\pi_\theta}^0(s)$ is the initial-state distribution. The policy gradient theorem yields
+\begin{equation}
+	\nabla_\theta J(\theta) = \mathbb{E}\left[A_{\pi_\theta}(s,a) \nabla_{\theta} \log \pi_{\theta}(a \mid s)\right].
+	\label{delta_theta}
+\end{equation}
+where the expectation is taken over $s\sim d_{\pi_{\theta}}$ and $a\sim\pi_\theta(\cdot\mid s)$, and $d_{\pi_{\theta}}(s)\triangleq(1-\gamma)\sum_{t=0}^{\infty}\gamma^t\Pr(s_t=s)$.
+
+\subsection{Decentralized Policy Gradient with Neighborhood Critics}
+Since the joint policy factorizes as $\pi_{\theta}(a\mid s)=\prod_{i=1}^{M}\pi_{\theta_i}(a_i\mid s_i)$, in iteration $z$ with policy parameter $\theta(z)\in\Theta$, the gradient with respect to $\theta_i$ is
+\begin{equation}
+	\begin{aligned}
+		\nabla_{\theta_i} J(\theta(z))
+		&=\mathbb{E}\left[A_{\pi_{\theta(z)}}(s,a)\,\nabla_{\theta_i}\log \pi_{\theta_i(z)}(a_i \mid s_i)\right] \\
+		&= \mathbb{E}\Biggl[\frac{1}{M}\sum_{j=1}^M A_{j,\pi_{\theta(z)}}(s,a)\, \nabla_{\theta_i}\log \pi_{\theta_i(z)}(a_i \mid s_i)\Biggr].
+	\end{aligned}
+	\label{gradient_of_theta_i}
+\end{equation}
+The main challenge is that $A_{j,\pi_{\theta(z)}}(s,a)$ depends on the global state-action pair $(s,a)$. DC-PPO addresses this by maintaining each UAV $i$ a neighborhood critic $V_{\omega_i}(s_{\mathcal{M}_{i,t}^{\kappa}})$ which takes the $\kappa$-hop neighborhood state as input. During training rollouts, UAVs exchange neighborhood states to construct $s_{\mathcal{M}_{i,t}^{\kappa},t}$ and compute TD-style local advantage estimates, which are then aggregated across UAVs (Sec.~IV-C) to approximate the global average signal required in (\ref{gradient_of_theta_i}). During execution, the critic and advantage exchange are not required: each actor uses only its local observation $s_{i,t}$, and the only execution-time message passing is the one-hop association negotiation for overlapping MDs described in Sec.~III. We assume $\sup_{s,a} R_i(s,a)-\inf_{s,a} R_i(s,a)\le R_{\max}$, which holds since all utility and energy terms are bounded.
+
+\textbf{Lemma 1: }The approximation error between the global advantage $A_{i,\pi_{\theta}}(s,a)$ and the truncated local advantage $A_{i,\pi_{\theta}}(s_{\mathcal{M}_{i,t}^{\kappa}}, a_{\mathcal{M}_{i,t}^{\kappa}})$ obtained using the aggregated information within  $\mathcal{M}_{i,t}^{\kappa}$ satisfies
+\begin{small}
+	\begin{equation}
+		\rho_i  = |A_{i,\pi_{\theta}}(s,a) - A_{i,\pi_{\theta}}(s_{\mathcal{M}_{i,t}^{\kappa}}, a_{\mathcal{M}_{i,t}^{\kappa}})|
+		\leq \frac{2R_{\max}}{1-\gamma} \gamma^\kappa.
+	\end{equation}
+\end{small}
+Moreover, $\rho_i=0$ whenever $\mathcal{M}_{i,t}^{\kappa}=\mathcal{M}$ (equivalently, $d_\kappa \ge d_{i,\max}$), where $d_{i,\max}\triangleq \max_{j\in\mathcal{M}}\|u_i^{(t)}-u_j^{(t)}\|$.
+
+\textit{Proof:} See Appendix A.
+
+In practice, the expectations in (\ref{gradient_of_theta_i}) are approximated by rollouts. At iteration $z$, we use the current policy $\pi_{\theta(z)}$ to sample $T$ steps, and each UAV $i$ obtains dataset $\mathcal{B}_i^z=\{(s_{\mathcal{M}_{i,\tau}^\kappa,\tau},a_{\mathcal{M}_{i,\tau}^\kappa,\tau},R_{i,\tau},s_{\mathcal{M}_{i,\tau+1}^\kappa,\tau+1})\}_{\tau=0}^{T-1}$.
+UAV $i$ computes the one-step TD advantage estimate
+\begin{equation}
+	\hat{A}_{i}(\tau)=R_{i,\tau}+\gamma V_{\omega_i}(s_{\mathcal{M}_{i,\tau+1}^\kappa,\tau+1})-V_{\omega_i}(s_{\mathcal{M}_{i,\tau}^\kappa,\tau}).
+\end{equation}
+The critic parameters $\omega_i$ are updated by minimizing
+\begin{equation}
+	\mathcal{L}_i^{\text{V}}(\omega_{i}) = \hat{\mathbb{E}}_{\tau \in \mathcal{B}_i^z} \left[\left(V_{\omega_{i}}(s_{\mathcal{M}_{i,\tau}^\kappa,\tau}) - y_{i,\tau}\right)^2 \right],
+	\label{J V}
+\end{equation}
+where $y_{i,\tau}=R_{i,\tau}+\gamma V_{\bar{\omega}_i}(s_{\mathcal{M}_{i,\tau+1}^\kappa,\tau+1})$, and the target parameters $\bar{\omega}_i$ are periodically updated with the most recent $\omega_i$ to stabilize learning.
+
+\subsection{Decentralized Global-Normalized Advantage Averaging}
+To approximate the global advantage average in (\ref{gradient_of_theta_i}), we assume that, upon completion of the sampling phase, UAVs hover at their current locations and communicate to exchange their local advantage vectors $\hat{\mathbf{A}}_i = [\hat{A}_{i}(0), \cdots, \hat{A}_{i}(T-1)]^\top \in \mathbb{R}^T$ over the hovering-time communication graph. Let $\mathcal{C}_i^{(z)}$ denote the connected component containing UAV $i$ at iteration $z$. When the graph is connected, $|\mathcal{C}_i^{(z)}|=M$ and UAVs can obtain the exact global average advantage. Otherwise, UAV $i$ can only aggregate within $\mathcal{C}_i^{(z)}$, which yields a truncated approximation. We consider two implementations: flooding and consensus.  \textit{Remark: }During hovering, each UAV exchanges only its length-$T$ advantage vector $\hat{\mathbf{A}}_i\in\mathbb{R}^{T}$, which is substantially lower-dimensional than exchanging global state trajectories.
+
+Method 1 (Flooding all-gather).
+Flooding achieves exact information sharing within each connected component. UAV $i$ collects $\{\hat{\mathbf{A}}_j\}_{j\in\mathcal{C}_i^{(z)}}$ and forms the \emph{globally-normalized partial average}
+\begin{equation}
+	\bar{\mathbf{A}}_i \triangleq \frac{1}{M}\sum_{j\in\mathcal{C}_i^{(z)}} \hat{\mathbf{A}}_j
+	= \frac{|\mathcal{C}_i^{(z)}|}{M}\cdot \frac{1}{|\mathcal{C}_i^{(z)}|}\sum_{j\in\mathcal{C}_i^{(z)}} \hat{\mathbf{A}}_j.
+\end{equation}
+When the communication graph is connected, $|\mathcal{C}_i^{(z)}|=M$ and $\bar{\mathbf{A}}_i$ equals the true global average.
+
+Method 2 (Consensus averaging).
+Alternatively, UAVs can compute the mean advantage iteratively by average consensus. Each UAV $i$ maintains an advantage estimate vector $\tilde{\mathbf{A}}_i^{(h)} $ with initialization $\tilde{\mathbf{A}}_i^{(0)}=\hat{\mathbf{A}}_i$.  At iteration $h$, UAV $i$ exchanges $\tilde{\mathbf{A}}_i^{(h)}$ with its one-hop communication neighbors $\mathcal{M}_i^{com}$ defined by $d_{\mathrm{com}}$ during the hovering phase and updates
+\begin{equation}
+	\tilde{\mathbf{A}}_i^{(h+1)}=\sum_{j \in \mathcal{M}_i^{com} } c(i,j)\tilde{\mathbf{A}}_j^{(h)},
+	\label{A estimate}
+\end{equation}
+where $c(i,j)$ are Metropolis--Hastings weights and the weight matrix $C=[c(i,j)]_{|\mathcal{C}_i^{(z)}| \times |\mathcal{C}_i^{(z)}|}$ is symmetric and doubly stochastic. Let $\bar{A}^{C}(\tau)\triangleq \frac{1}{|\mathcal{C}_i^{(z)}|}\sum_{j\in\mathcal{C}_i^{(z)}}\hat{A}_j(\tau)$. Then the geometric error bound holds \cite{doan2019finite}:
+\begin{equation}
+	\frac{\|\tilde{\mathbf{A}}_{\mathrm{all}}^{(h)}(\tau)-\bar{A}^{C}(\tau)\mathbbm{1}\|_2}{\|\tilde{\mathbf{A}}_{\mathrm{all}}^{(0)}(\tau)-\bar{A}^{C}(\tau)\mathbbm{1}\|_2}\le \lambda^{h},
+	\label{A_error}
+\end{equation}
+where $\tilde{\mathbf{A}}_{\mathrm{all}}^{(h)}(\tau) \triangleq [\tilde{A}_1^{(h)}(\tau), \dots, \tilde{A}_{|\mathcal{C}_i^{(z)}|}^{(h)}(\tau)]^\top$ is the concatenated vector of scalar advantage estimates at step $\tau$ across all UAVs in $\mathcal{C}_i^{(z)}$, $\lambda=\min\{1-\frac{1}{2 |\mathcal{C}_i^{(z)}|^3},\sigma_2(C)\}$, and $\sigma_2(C)$ is the second-largest singular value of matrix $C$.
+Then UAV $i$ outputs the globally-normalized partial average as
+$\bar{A}_i(\tau)\triangleq \frac{|\mathcal{C}_i^{(z)}|}{M}\tilde{A}_i^{(h)}(\tau)$.
+
+Using $\bar{A}_i(\tau)$, UAV $i$ forms the decentralized gradient estimator
+\begin{equation}
+	\begin{aligned}
+		\tilde{\nabla}&_{\theta_i} J(\theta(z)) =  \hat{\mathbb{E}}_{\tau \in \mathcal{B}_i^z} \Biggl[\bar{A}_i(\tau) \nabla_{\theta_i}  \log \pi_{\theta_i(z)}(a_{i, \tau} \mid s_{i, \tau})\Biggr].
+		\label{gradient_of_theta_i_estimate}
+	\end{aligned}
+\end{equation}
+The update in (\ref{gradient_of_theta_i_estimate}) is the unclipped decentralized policy-gradient core underlying DC-PPO. Appendix B establishes an approximate stationary-point guarantee for this core update under standard smoothness conditions and appropriate stepsizes, with residual terms induced by locality truncation (scaling as $\mathcal{O}(\gamma^\kappa)$) and possible graph disconnection bias $\mathcal{O}(1-\frac{\min_{i,z} |\mathcal C_{i}^{(z)}|}{M})$. This guarantee is stated only for the update in (\ref{gradient_of_theta_i_estimate}). The PPO-clipped surrogate introduced next is used in implementation solely to improve numerical stability and is not the object of the current convergence analysis.
+
+
+\subsection{PPO Implementation and Pseudocode}
+In practice, we implement the actor update using the PPO-style clipped surrogate objective to limit overly large policy updates and improve numerical stability\cite{schulman2017proximal}. The clipped surrogate serves as a practical stabilization mechanism and does not change the target objective $J(\theta)$. Accordingly, Appendix~B analyzes the underlying unclipped decentralized policy-gradient update in \eqref{gradient_of_theta_i_estimate}, rather than the clipped surrogate itself. A rigorous convergence analysis for the fully decentralized clipped implementation under the present N-POMDP model is left for future work.
+
+Let $\theta_{i,\text{old}}(z)$ denote the sampling policy parameters at iteration $z$ and define the importance ratio
+$\varpi_{i,\tau}(\theta_i)=\frac{\pi_{\theta_i(z)}(a_{i,\tau}\mid s_{i,\tau})}{\pi_{\theta_{i, \text{old}}(z)}(a_{i,\tau}\mid s_{i,\tau})}$.
+We update $\theta_i$ by minimizing the negative PPO-clip surrogate:
+\begin{equation}
+	\begin{aligned}
+		\mathcal{L}^{\text{clip}}_i(\theta_i)= - 
+		&\hat{\mathbb{E}}_{\tau\in\mathcal{B}_i^z}\Big[
+		\min\big(\varpi_{i,\tau}(\theta_i)\bar A_i(\tau),\\
+		&\text{clip}(\varpi_{i,\tau}(\theta_i),1-\epsilon,1+\epsilon)\bar A_i(\tau)\big)
+		\Big],
+		\label{PPO_Actor}
+	\end{aligned}
+\end{equation}
+where $\epsilon$ controls how much the new policy is allowed to deviate from the old policy. 
+
+Then, we implement DC-PPO with per-UAV actor and critic networks. Since the individual state dimension depends on $|\Lambda_i^{(t)}|$ (the number of visible MDs), we set it by a maximum $k_{\mathrm{md}}$ so that $s_{i,t}\in\mathbb{R}^{d_s}$ has a fixed dimension: if $|\Lambda_i^{(t)}|>k_{\mathrm{md}}$, we keep the nearest $k_{\mathrm{md}}$ MDs; otherwise we pad zeros. 
+We order MDs in $\Lambda_i^{(t)}$ by ascending distance, so the per-MD action components are consistently aligned with the same indexed MD entries. 
+The actor uses MLP mapping $s_{i,t}$ to the raw action $a_{i,t}$. The critic takes neighborhood states $s_{\mathcal{M}_{i,t}^\kappa,t}$, embeds each neighbor state, aggregates them via multi-head single-query attention, and outputs a scalar value through a lightweight MLP value head.
+
+\begin{algorithm}[!t]
+	\caption{DC-PPO for each UAV Server}
+	\begin{algorithmic}
+		\STATE Initialize $V_{\omega_{i}(0)}$, $\pi_{\theta_i(0)}$. Initialize $\pi_{\theta_{i,old}(0)}$ with $\theta_{i,old}(0) \gets \theta_i(0)$, and $V_{\bar{\omega}_i(0)}$ with $ \bar{\omega}_i(0) \gets \omega_i(0)$.
+		\STATE Initiate system, obtain $s_{i,0}$. (Training-only) communicate with UAVs $\mathcal{M}_{i,0}^\kappa$ to construct $s_{\mathcal{M}_{i,0}^\kappa,0}$.
+		\STATE \textbf{for} iteration $z$ = 0, 1, 2, $\cdots$, $Z-1$ \textbf{do}
+		\STATE \hspace{0.5cm} \textbf{for} $\tau$ = 0, 1, 2, $\cdots$, $T-1$ \textbf{do}
+		
+		\STATE \hspace{1cm} Sample raw action $a_{i,\tau} \sim \pi_{\theta_{i,old}(z)}(\cdot \mid s_{i,\tau})$.
+		\STATE \hspace{1cm} Exchange $\{(n,\psi_{ni}^{(\tau)})\}$ with $\mathcal{M}_{i,\tau}^1$ for association negotiation  in (\ref{assication_negotiation}).
+		\STATE \hspace{1cm} Post-process the raw action $a_{i,\tau}$ to $\tilde{a}_{i,\tau}$; execute, observe $R_{i,\tau}$ and $s_{i,\tau+1}$.
+		\STATE \hspace{1cm} (Training-only) communicate with UAVs in $\mathcal{M}_{i,\tau+1}^\kappa$ to build $s_{\mathcal{M}_{i,\tau+1}^\kappa,\tau+1}$; compute $\hat{A}_{i}(\tau)$ via TD.
+		\STATE \hspace{0.5cm} \textbf{end for}
+		\STATE \hspace{0.5cm} Execute decentralized advantage estimation.
+		
+		\STATE \hspace{0.5cm} Form dataset $\mathcal{B}_i^z=\{s_{\mathcal{M}_{i,\tau}^\kappa,\tau}, a_{i,\tau}, R_{i,\tau}, \bar{A}_i(\tau)\}_{\tau=0}^{T-1}$.
+		
+		\STATE \hspace{0.5cm} Apply gradient descent for $E$ epochs to update $\theta_i(z)$ by minimizing Eq. (\ref{PPO_Actor}).
+		\STATE \hspace{0.5cm} Apply gradient descent for $E$ epochs to update $\omega_i(z)$ by minimizing Eq. (\ref{J V}).
+		
+		\STATE \hspace{0.5cm} Set $\theta_{i,old}(z+1) \gets \theta_i(z+1)$ and $\bar{\omega}_i(z+1) \gets \omega_{i}(z+1)$.
+		\STATE \textbf{end for}
+	\end{algorithmic}
+	\label{alg2}
+\end{algorithm}
+
+\subsection{Complexity Analysis}
+Finally, we analyze the per-agent, per-update computational complexity of DC-PPO and compare it with MAPPO as a representative CTDE method. The key difference lies in the critic aggregation scope: DC-PPO evaluates a $\kappa$-hop neighborhood critic over $m_i^\kappa:=|\mathcal{M}_{i,t}^\kappa|$ UAVs, whereas MAPPO aggregates over all $M$ UAVs. 
+Let $d_s$ denote the fixed dimension of $s_{i,t}$. Let the critic use a single-layer embedding MLP $d_s\!\to\! d_e$, followed by $h_{\mathrm{att}}$-head single-query attention and a one-hidden-layer value head of width $H_v$. Over $E$ PPO epochs and rollout length $T$, the critic cost is $\mathcal{O}\!\big(ETd_e[m_i^\kappa\cdot d_s+H_v]\big)$, while the centralized critic in MAPPO has a higher cost $\mathcal{O}\!\big(ETd_e[M\cdot d_s+H_v]\big)$.
+
+For decentralized advantage averaging, in the worst-case connected graph, processes \(M\) length-\(T\) vectors with cost \(\mathcal{O}(MT)\); under consensus, achieving relative error \(\epsilon_e\) requires \(h^\star=\lceil \tfrac{\ln \epsilon_e}{\ln \lambda}\rceil\) iterations, yielding \(\mathcal{O}(h^\star m_i^{\kappa}T)=\mathcal{O}\!\big(\lceil \tfrac{\ln \epsilon_e}{\ln \lambda}\rceil m_i^{\kappa}T\big)\). In summary, while DC-PPO introduces the computational overhead of decentralized averaging, it achieves a complexity reduction of $\mathcal{O}\!\big(ETd_ed_s(M-m_i^{\kappa})\big)$ for the critic update compared to MAPPO. Therefore, DC-PPO reduces critic-update complexity compared to MAPPO when the interaction graph is sparse (i.e., $m_i^\kappa\ll M$), while the advantage diminishes as neighborhoods approach the entire network.
+
+Regarding communication, DC-PPO exchanges (i) compact neighborhood state summaries and (ii) length-$T$ advantage vectors during \emph{training} to support neighborhood critics and decentralized advantage averaging. During \emph{execution}, the actor uses only local observations; the only message passing is the one-hop association negotiation for overlapping MDs, which exchanges pairs $(n,\psi_{ni})$. Compared to CTDE methods that require centralized collection of global states, DC-PPO avoids centralized state collection and is therefore more suitable for decentralized deployments with local observations and neighbor communication.
+
+\begin{figure*}[htbp]
+	\centering
+	\includegraphics[width=0.95\textwidth]{fig2.png}
+	\caption{The DC-PPO architecture in UAV-assisted MEC system.}
+	\label{fig:wide}
+\end{figure*}
+
+\section{Numerical Simulation}
+In this section, we first describe the simulation setup and then present numerical results with discussions. Simulations are implemented in PyTorch.
+\subsection{Simulation Setups}
+Unless otherwise stated, the slot duration is \(\Delta t=0.5\,\mathrm{s}\), each training iteration collects \(T=400\) steps, and the service area is \(600\,\mathrm{m}\times 600\,\mathrm{m}\) with two MD clusters: $10$ MDs are uniformly initialized in \([0,175] \times [0,175]\), and $50$ MDs in \([200,600] \times [200,600]\). Inter-UAV communication is assumed reliable; we report communication cost only by payload size (bytes) rather than modeling packet loss or latency. All results are averaged over $5$ random seeds. We summarize other simulation parameters in the table I.
+
+\begin{table}[!t]
+	\caption{PARAMETER SETTINGS FOR SIMULATIONS\label{tab:table1}}
+	\centering
+	\begin{tabular}{|c|c|}
+		\hline
+		Parameters & Value \\
+		\hline
+		\hline
+		Computing capability of MDs $f_n$ & $1.5$ GHz\\
+		\hline
+		Transmit power of MDs $P_{tx}$ & $1$ W\\
+		\hline
+		Flying altitude of UAVs $L$ & $120$ m\\
+		\hline
+		Maximum antenna tilt angle $\vartheta_{\text{max}}$ & $\pi/4$\\
+		\hline
+		Computing capability of UAVs $f_i^{\mathrm{max}}$ & $15$ GHz\\
+		\hline
+		Maximum bandwidth of UAVs $B_i^{max}$ & $20$ MHz\\
+		\hline
+		Carrier frequency $f_c$ & $2\text{GHz}$ \\
+		\hline
+		Capacitance coefficient $k_{lo}$ & $1 \times 10^{-27} $ J/(Hz$^2 \cdot$ cycle)\\
+		\hline
+		Capacitance coefficient $k_{se}$ & $1 \times 10^{-29} $ J/(Hz$^2 \cdot$ cycle)\\
+		\hline
+		Noise power spectral density $N_0$ & $-130\text{dBm/Hz}$ \\
+		\hline
+		Constant values $a$, $b$ & $9.61$, $0.16$\\
+		\hline
+		Path-loss $\eta_{\text{LoS}}$, $\eta_{\text{NLoS}}$ & $1 \text{dB}$, $20 \text{dB}$\\
+		\hline
+		Power coefficient $P_1$, $P_2$, $P_3$ & $79.86, 0.018, 88.63$\\
+		\hline
+		Tip speed of rotor blade $v_\mathrm{tip}$ & $120\text{m/s}$\\
+		\hline
+		Mean rotor velocity $v_0$ & $4.03\text{m/s}$\\
+		\hline
+		Safe distance $d_{\text{col}}$ & $6\text{m}$\\
+		\hline
+		Discount factor $\gamma$ & $0.99$\\
+		\hline
+		Clipping parameter $\epsilon$ & $0.2$\\
+		\hline
+		PPO epochs per iteration $E$ & 10\\
+		\hline
+	\end{tabular}
+\end{table}
+
+\subsection{Simulation results}
+Fig. \ref{fig:abcd} provides qualitative validation of DC\mbox{-}PPO. Figs. \ref{fig:abcd}(a) and \ref{fig:abcd}(c) plot learned UAV trajectories (top view) in two scenarios; black dots with arrows denote MDs and their motion directions, and crosses/solid lines indicate UAVs/trajectories. In Fig.~\ref{fig:abcd}(a), $40$~MDs are uniformly decentralized in a \(400\,\mathrm{m}\times 400\,\mathrm{m}\) area with four UAVs initialized at \([50,50]\), \([100,50]\), \([150,50]\), and \([200,50]\). The trajectories show that the UAVs disperse from the initial collinear deployment and attain near-uniform coverage of the service area. In Fig.~\ref{fig:abcd}(c), five UAVs serve two hotspots; three UAVs initially located in the lower\mbox{-}left hotspot migrate toward the denser hotspot in the upper\mbox{-}right to cooperate with UAV $1$ already stationed there, while one UAV remains to serve the lower\mbox{-}left sparse hotspot. UAV $1$ initialized at \([400,400]\) also shifts slightly to better share the dense region. Figs.~\ref{fig:abcd}(b) and \ref{fig:abcd}(d) show associations between UAVs and MDs at a representative slot \(\tau=200\).
+\begin{figure}[!t]
+	\centering
+	\subfloat[]{\includegraphics[width=0.495\linewidth]{fig3a.png}\label{fig:abcd-a}}\hfil
+	\subfloat[]{\includegraphics[width=0.495\linewidth]{fig3b.png}\label{fig:abcd-b}}\\
+	\subfloat[]{\includegraphics[width=0.495\linewidth]{fig3c.png}\label{fig:abcd-c}}\hfil
+	\subfloat[]{\includegraphics[width=0.495\linewidth]{fig3d.png}\label{fig:abcd-d}}
+	\caption{(a), (c): top view of UAV trajectories in two scenarios; (b), (d): task associations at $\tau=200$.}
+	\label{fig:abcd}
+\end{figure}
+
+To highlight the performance of the proposed approach, we focus on the default 5\mbox{-}UAV setting and compare DC\mbox{-}PPO against four baselines/ablations, all trained with the same PPO hyperparameters:
+\begin{itemize}
+	\item \textbf{MAPPO}~\cite{yu2022surprising}: a CTDE PPO variant that uses the global state during training.
+	\item \textbf{F\mbox{-}PPO}~\cite{10376360}: federated PPO with a central server aggregating parameters periodically.
+	\item \textbf{IPPO}: independent PPO; each UAV updates its actor-critic using only its own local observation $s_{i,t}$ without neighbor information.
+	\item \textbf{ARA}: an ablation of DC-PPO where association decisions follow the learned policy but bandwidth and computation resources are equally split among the associated MDs.
+\end{itemize}
+
+Fig. 4 compares the training curves of five methods. As a CTDE method with global state, MAPPO attains the highest system gain. DC\mbox{-}PPO achieves performance close to MAPPO while relying only on local observations and limited neighbor exchange. Relative to other decentralized baselines, DC\mbox{-}PPO substantially outperforms the F\mbox{-}PPO and IPPO baselines. F\mbox{-}PPO performs periodic server\mbox{-}side parameter aggregation without fusing observations, which results in degraded asymptotic gain. IPPO exhibits a lower plateau, reflecting the instability inherent to independent learners with local critics. ARA rises quickly
+but saturates and is surpassed by DC\mbox{-}PPO after 1500 episodes, highlighting the benefit of joint trajectory, association, and resource optimization.
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=0.48\textwidth]{fig4.png}
+	\caption{Training curves of different methods. Shaded areas: mean ±	std across seeds.}
+	\label{Reward}
+\end{figure}
+
+Figs. \ref{Performance_UAVs} and \ref{Performance_GUs} evaluate the scalability of DC\mbox{-}PPO as system size increases along two axes: the number of UAVs and the number of MDs. In Fig. \ref{Performance_UAVs}, under the default MD spatial distribution, increasing UAVs from $3$ to $7$ monotonically improves the system gain for all methods, as additional aerial servers contribute both communication and computing capacity.
+Fig. \ref{Performance_GUs} varies the number of MDs from $40$ to $80$. As user population grows, the system admits more computation tasks; however, MDs possess on\mbox{-}device computing and can partially process workloads locally leading to increasing system gain across all methods. 
+Across all settings, DC\mbox{-}PPO and the CTDE reference (MAPPO) dominate the other decentralized baselines. The performance of DC\mbox{-}PPO remains close to that of MAPPO, indicating effective coordination using only local observations and limited neighbor exchange. Taken together, these results demonstrate that DC\mbox{-}PPO scales favorably with both the number of UAVs and the number of MDs, retaining its advantage over federated and independent baselines while approaching the performance of the CTDE upper bound.
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=0.48\textwidth]{fig5.png}
+	\caption{System gain vs. number of UAVs.}
+	\label{Performance_UAVs}
+\end{figure}
+
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=0.48\textwidth]{fig6.png}
+	\caption{System gain vs. number of MDs.}
+	\label{Performance_GUs}
+\end{figure}
+
+Fig. \ref{Performance_with_k} exhibits the impact of \(\kappa\),  which is determined by the communication radius via (\ref{kappa_def}) and controls $d_\kappa$ in (\ref{geom_kappa}), i.e., the amount of neighborhood information used by the critic. We vary $\kappa$ over the set $\{1,2,3\}$. Increasing \(\kappa\) from $1$ to $2$ accelerates learning: the $\kappa=2$ curve reaches a plateau around episode \( 1000\) and exhibits a tighter shaded variance band, whereas the $\kappa=1$ lags and reaches comparable levels only after about \( 2500\) episodes. In contrast, \(\kappa=3\) yields only marginal improvement over \(\kappa=2\). This behavior is consistent with the analysis: enlarging the critic’s receptive field reduces value\mbox{-}estimation bias and mitigates non\mbox{-}stationarity, thereby diminishing the \(\mathcal{O}(\gamma^{\kappa})\) approximation error. Meanwhile, the per\mbox{-}update complexity increases with the neighborhood size \(m_i^{\kappa}\) (through both critic computation and decentralized advantage averaging), so \(\kappa=2\) provides a favorable trade\mbox{-}off between communication overhead and learning performance.
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=0.48\textwidth]{fig7.png}
+	\caption{Learning curves with different $\kappa$ values.}
+	\label{Performance_with_k}
+\end{figure}
+
+Finally, we compare the two decentralized averaging schemes in Sec.~IV-C via simulation. Consider a \(1000\,\mathrm{m}\times 1000\,\mathrm{m}\) area uniformly covered by \(25\) UAVs. Let $b_y$ denote the payload (in bytes) of the length-$T$ advantage vector $\hat{\mathbf{A}}_i$ broadcast by each UAV; the x\mbox{-}axis reports the per\mbox{-}UAV payload. Flooding attains the exact average in one shot but requires \(25\,b_y\) bytes per UAV (red triangle). In contrast, consensus reduces the error geometrically with rounds \(h\) as cf. (\ref{A_error}), so the payload scales as \(h\,b_y\). When the communication radius is $500$\,m (yielding a denser graph with faster mixing and a smaller $\lambda$), the consensus scheme reaches the $1\%$ error level using about $10\,b_y$, significantly below flooding. When the radius is reduced to $250$\,m, the graph becomes sparser and mixes more slowly, and achieving $1\%$ error requires about $38\,b_y$, which exceeds flooding. Hence, consensus is preferable on moderately dense graphs; flooding is more preferable on sparse graphs.
+\begin{figure}[htbp]
+	\centering
+	\includegraphics[width=0.48\textwidth]{fig8.png}
+	\caption{Average advantage estimation error vs. communication payload.}
+	\label{communication algorithm}
+\end{figure}
+
+\section{Conclusion}
+We proposed DC\mbox{-}PPO to solve the JTPRA problem in fully decentralized UAV\mbox{-}assisted MEC. By modeling the problem as an N\mbox{-}POMDP under a coverage-limited local-observability model, we combined decentralized per-UAV policies with decentralized global\mbox{-}average advantage estimation via flooding or consensus. On the theory side, we established an approximate stationary-point guarantee for the underlying unclipped decentralized policy-gradient core in (\ref{gradient_of_theta_i_estimate}), rather than for the PPO-clipped update used in implementation for numerical stability. Experiments demonstrate gains over decentralized baselines and performance close to CTDE across scales. Future work will consider heterogeneous UAV capabilities, robustness to unreliable inter-UAV links, and a rigorous convergence analysis for the fully decentralized clipped implementation.
+
+
+\bibliographystyle{IEEEtran}
+\bibliography{ref}
+
+{\appendices
+\section*{APPENDIX A: Proof of Lemma 1}
+%\vspace{-0.2cm}
+Fix an arbitrary slot and set it to $t=0$ without loss of generality. Let $\mathcal{M}_{i}^{\kappa}\triangleq \mathcal{M}_{i,0}^{\kappa}$ be the $\kappa$-step influence UAV set defined in (\ref{geom_kappa}) with radius $d_{\kappa}=\kappa L_1$, where $L_1=2d_{\mathrm{cov}}+d_{\max}+d^{MD}_{\max}$, and denote its complement by $\mathcal{M}_{-i}^{\kappa}\triangleq \mathcal{M}\setminus \mathcal{M}_{i}^{\kappa}$. We write the global state-action pair as $s=(s_{\mathcal{M}_{i}^{\kappa}},\,s_{\mathcal{M}_{-i}^{\kappa}})$ and $a=(a_{\mathcal{M}_{i}^{\kappa}},\,a_{\mathcal{M}_{-i}^{\kappa}})$. Consider another pair $\hat{s}=(s_{\mathcal{M}_{i}^{\kappa}},\,\hat{s}_{\mathcal{M}_{-i}^{\kappa}})$ and $\hat{a}=(a_{\mathcal{M}_{i}^{\kappa}},\,\hat{a}_{\mathcal{M}_{-i}^{\kappa}})$ that is identical to $(s,a)$ on $\mathcal{M}_{i}^{\kappa}$ but may differ on $\mathcal{M}_{-i}^{\kappa}$.
+
+By Property~1 and Property~2 in Sec.~III, UAV $i$'s reward and the evolution of its individual state depend only on its one-hop interaction neighborhood and the associated raw actions used in post-processing. Moreover, any influence from UAVs in $\mathcal{M}_{-i}^{\kappa}$ cannot reach UAV $i$'s one-hop interaction neighborhood within the first $\kappa-1$ slots. Consequently, under policy $\pi_{\theta}$, the distributions of the one-hop neighborhood trajectory $\{(s_{\mathcal{M}_{i,t}^{1},t},a_{\mathcal{M}_{i,t}^{1},t})\}_{t=0}^{\kappa-1}$ are identical when initialized from $(s,a)$ and $(\hat{s},\hat{a})$. Denote these distributions at time $t$ by $p_{\pi_\theta}^t$ and $\hat{p}_{\pi_\theta}^t$; then
+$p_{\pi_\theta}^t = \hat{p}_{\pi_\theta}^t,\quad \forall\, t=0,1,\dots,\kappa-1$.
+
+Then, we have
+\begin{equation}
+	\begin{aligned}
+		&|Q_{i,\pi_\theta}(s, a) - Q_{i,\pi_\theta}(\hat{s}, \hat{a})| \\
+		&\leq \sum_{t=0}^{\infty} \left|\mathbb{E}\left[\gamma^t R_i(s_{\mathcal{M}_{i,t}^1, t}, a_{\mathcal{M}_{i,t}^1, t}) \middle| (s_0, a_0) = (s, a)\right] - \right. \\
+		&\left. \quad\quad\quad\quad \mathbb{E}\left[\gamma^t R_i(s_{\mathcal{M}_{i,t}^1, t}, a_{\mathcal{M}_{i,t}^1, t}) \middle| (s_0, a_0) = (\hat{s}, \hat{a})\right]\right| \\
+		&\leq \sum_{t=\kappa}^{\infty} \gamma^t \left| \mathbb{E}_{(s_{\mathcal{M}_{i,t}^1,t},a_{\mathcal{M}_{i,t}^1,t})\sim p_{\pi_{\theta}}^t} R_i(s_{\mathcal{M}_{i,t}^1,t}, a_{\mathcal{M}_{i,t}^1,t}) - \right. \\
+		&\left. \quad\quad\quad\quad\quad \quad  \mathbb{E}_{(s_{\mathcal{M}_{i,t}^1,t},a_{\mathcal{M}_{i,t}^1,t})\sim\ \hat{p}_{\pi_{\theta}}^t} R_i(s_{\mathcal{M}_{i,t}^1,t}, a_{\mathcal{M}_{i,t}^1,t})\right| \\
+		&\leq \sum_{t=\kappa}^{\infty} \gamma^t R_{\max} TV(p_{\pi_{\theta}}^t, \hat{p}_{\pi_{\theta}}^t) \leq \frac{R_{\max}}{1-\gamma} \gamma^\kappa,
+	\end{aligned}
+	\label{eq:Qi_pairwise_bound}
+\end{equation}
+where $TV(p_{\pi_{\theta}}^t, \hat{p}_{\pi_{\theta}}^t)$ is the total variation distance between $p_{\pi_{\theta}}^t$ and $\hat{p}_{\pi_{\theta}}^t$ which is upper bounded by $1$. 
+
+The results above inspire us to consider the following class of truncated local $Q$-functions
+\begin{equation}
+	\begin{aligned}
+	Q_{i,\pi_\theta}(s_{\mathcal{M}_i^\kappa}, a_{\mathcal{M}_i^\kappa})=&\sum_{s_{\mathcal{M}_{-i}^\kappa}, a_{\mathcal{M}_{-i}^\kappa}} w_i(s_{\mathcal{M}_{-i}^\kappa}, a_{\mathcal{M}_{-i}^\kappa}; s_{\mathcal{M}_i^\kappa}, a_{\mathcal{M}_i^\kappa})\\
+	&Q_{i,\pi_\theta}\left(s_{\mathcal{M}_i^\kappa}, s_{\mathcal{M}_{-i}^\kappa}, a_{\mathcal{M}_i^\kappa}, a_{\mathcal{M}_{-i}^\kappa}\right)
+\end{aligned}
+\end{equation}
+where $w_i\left(\cdot\right)\geq 0$ and $\sum_{s_{\mathcal{M}_{-i}^{\kappa}},a_{\mathcal{M}_{-i}^{\kappa}}} w_i(\cdot)=1$ for any fixed $(s_{\mathcal{M}_{i}^{\kappa}},a_{\mathcal{M}_{i}^{\kappa}})$.
+Then for any $(s, a)$, we have
+\begin{equation}
+	\begin{aligned}
+		& |Q_{i,\pi_\theta}(s_{\mathcal{M}_i^\kappa}, a_{\mathcal{M}_i^\kappa})-Q_{i,\pi_\theta}(s,a)| \\
+		& \leq \sum_{s_{\mathcal{M}_{-i}^\kappa}', a_{\mathcal{M}_{-i}^\kappa}'}\Bigg[w_{i}(s_{\mathcal{M}_{-i}^\kappa}', a_{\mathcal{M}_{-i}^\kappa}';s_{\mathcal{M}_{i}^{\kappa}},a_{\mathcal{M}_{i}^{\kappa}})\times\\
+		&\quad\Big|Q_{i,\pi_\theta}(s_{\mathcal{M}_{i}^{\kappa}},s_{\mathcal{M}_{-i}^\kappa}',a_{\mathcal{M}_{i}^{\kappa}},a_{\mathcal{M}_{-i}^\kappa}')-\\
+		&\qquad Q_{i,\pi_\theta}(s_{\mathcal{M}_{i}^{\kappa}},s_{\mathcal{M}_{-i}^\kappa},a_{\mathcal{M}_{i}^{\kappa}},a_{\mathcal{M}_{-i}^\kappa})\Big|\Bigg] \leq \frac{R_{\max}}{1-\gamma} \gamma^\kappa.
+\end{aligned}
+\label{eq:Qi_trunc_bound}
+\end{equation}
+
+Since $V_{i,\pi_{\theta}}(s) = \mathbb{E}_{a \sim \pi} Q_{i,\pi_{\theta}}(s, a)$ and $V_{i,\pi_{\theta}}(s_{\mathcal{M}_i^\kappa}) = \mathbb{E}_{a \sim \pi} Q_{i,\pi_{\theta}}(s_{\mathcal{M}_i^\kappa}, a_{\mathcal{M}_i^\kappa})$, we have 
+\begin{equation}
+	\begin{aligned}
+		&|V_{i,\pi_{\theta}}(s) - V_{i,\pi_{\theta}}(s_{\mathcal{M}_i^\kappa})| \\
+		&= |\mathbb{E}_{a \sim \pi} Q_{i,\pi_{\theta}}(s, a) - \mathbb{E}_{a \sim \pi} Q_{i,\pi_{\theta}}(s_{\mathcal{M}_i^\kappa}, a_{\mathcal{M}_i^\kappa})| \\
+		&\leq \mathbb{E}_{a \sim \pi} |Q_{i,\pi_{\theta}}(s, a) - Q_{i,\pi_{\theta}}(s_{\mathcal{M}_i^\kappa}, a_{\mathcal{M}_i^\kappa})| \leq \frac{R_{\max}}{1 - \gamma} \gamma^\kappa.
+	\end{aligned}
+	\label{eq:Vi_trunc_bound}
+\end{equation}
+
+Finally, by definition $A_{i,\pi_\theta}(s,a)=Q_{i,\pi_\theta}(s,a)-V_{i,\pi_\theta}(s)$, we have
+\begin{equation}
+	\resizebox{0.99\linewidth}{!}{$
+	\begin{aligned}
+		&|A_{i,\pi_\theta}(s_{\mathcal{M}_i^\kappa}, a_{\mathcal{M}_i^\kappa})-A_{i,\pi_\theta}(s,a)| \\
+		&=|Q_{i,\pi_\theta}(s_{\mathcal{M}_i^\kappa}, a_{\mathcal{M}_i^\kappa})- V_{i,\pi_{\theta}}(s_{\mathcal{M}_i^\kappa}) -(Q_{i,\pi_\theta}(s,a) -V_{i,\pi_{\theta}}(s)) |\\
+		&\leq |Q_{i,\pi_\theta}(s_{\mathcal{M}_i^\kappa}, a_{\mathcal{M}_i^\kappa})-Q_{i,\pi_\theta}(s,a)| + |V_{i,\pi_{\theta}}(s) - V_{i,\pi_{\theta}}(s_{\mathcal{M}_i^\kappa})|\\
+		&= \frac{2R_{\max}}{1 - \gamma} \gamma^\kappa,
+	\end{aligned}
+	$}
+\end{equation}
+which proves Lemma~1. Moreover, if $\mathcal{M}_{i}^{\kappa}=\mathcal{M}$ (equivalently, $d_{\kappa}\ge d_{i,\max}\triangleq \max_{j\in\mathcal M}\|u_i^{(0)}-u_j^{(0)}\|$), then $s_{\mathcal{M}_{i}^{\kappa}}=s$ and $a_{\mathcal{M}_{i}^{\kappa}}=a$, and the approximation error is zero.
+
+\section*{APPENDIX B: Convergence of the underlying decentralized policy-gradient update in (\ref{gradient_of_theta_i_estimate})}
+In this appendix, we analyze the unclipped decentralized policy-gradient update in \eqref{gradient_of_theta_i_estimate}. Specifically, when the step size satisfies $\eta_z = \frac{\eta}{\sqrt{z+1}}$ with $\eta \leq \frac{1}{4L'}$, we show that this update reaches an $O(\gamma^{\kappa})$-approximate stationary point of the objective function $J(\theta)$ up to an additional graph-disconnection bias term. We assume that $\nabla_\theta J(\theta)$ is $L'$-Lipschitz continuous in $\theta$, and that $\|\nabla_{\theta_i} \log \pi_{\theta_i}(a_i | s_i)\| \leq L_i$. As a result, $\|\nabla_{\theta} \log \pi_{\theta}(a | s)\| \leq L = \sqrt{\sum_{i=1}^{M}L_i^2}$.
+
+We first introduce the following definitions:
+\begin{equation}
+	\resizebox{0.99\linewidth}{!}{$
+		g_{\theta_i}(z) = \hat{\mathbb{E}}_{\tau\in\mathcal{B}_i^z}\biggl[\textstyle\frac{1}{M}\sum\limits_{j\in \mathcal{C}_i^{(z)}} A_{j, \pi_{\theta(z)}}(s_\tau,a_\tau) \nabla_{\theta_i}  \log \pi_{\theta_i(z)}(a_{i,\tau} \mid s_{i,\tau})\biggr].
+		$}
+\end{equation}
+\begin{equation}
+	\resizebox{0.99\linewidth}{!}{$
+		h_{\theta_i}(z) = \mathbb{E}\biggl[\textstyle\frac{1}{M}\sum\limits_{j\in \mathcal{C}_i^{(z)}} A_{j, \pi_{\theta(z)}}(s,a) \nabla_{\theta_i}  \log \pi_{\theta_i(z)}(a_{i} \mid s_{i})\biggr].
+		$}
+\end{equation}
+We use the notation $\nabla_{\theta} J(\theta)$, $g_{\theta}$, $h_{\theta}$, and $\tilde{\nabla}_{\theta} J(\theta)$ to represent the stacked long vectors of $\nabla_{\theta_i} J(\theta)$, $g_{\theta_i}$, $h_{\theta_i}$, and $\tilde{\nabla}_{\theta_i} J(\theta)$, respectively.
+
+Taking the $z$th iteration of $\theta(z)$ as an example, we decompose the $\tilde{\nabla}_{\theta} J(\theta)$ into the following three terms:
+\begin{equation}
+	\begin{aligned}
+		\tilde{\nabla}_{\theta} J(\theta(z))=&\underbrace{\tilde{\nabla}_{\theta} J(\theta(z))-g_{\theta}(z)}_{e^1(z)}+ \underbrace{g_{\theta}(z)-h_{\theta}(z)}_{e^2(z)} \\
+		&+ \underbrace{h_{\theta}(z)-\nabla_{\theta} J(\theta(z))}_{e^3(z)}+\nabla_{\theta} J(\theta(z)).
+	\end{aligned}
+\end{equation}
+
+Because $\nabla_\theta J(\theta)$ is $L'$-Lipschitz continuous, we have:
+\begin{equation}
+	\begin{aligned}
+		&J(\theta(z+1))\geq J(\theta(z))+\langle\nabla_\theta J(\theta(z)),\theta(z+1)-\theta(z)\rangle\\
+		&\qquad\qquad\qquad\qquad\qquad\qquad-\frac{L'}{2}\|\theta(z+1)-\theta(z)\|^2 \\
+		& \geq J(\theta(z))+\left(\eta_z-2 L^{\prime} \eta_z^2\right) \| \nabla_\theta J(\theta(z)) \|^2 +\\
+		&\qquad\qquad\qquad\qquad\qquad\qquad \eta_z \varepsilon_{z, 0}-\eta_z \varepsilon_{z, 1}-\eta_z^2 \varepsilon_{z, 2},
+	\end{aligned}
+	\label{nabla_J_lipschitz}
+\end{equation}
+where $\varepsilon_{z, 0}=\left\langle\nabla_\theta J(\theta(z)), e^2(z)\right\rangle$,  $\varepsilon_{z, 1} = \|\nabla_\theta J(\theta(z))\|\cdot (\left\|e^1(z)\right\| + \left\|e^3(z)\right\|)$ and $\varepsilon_{z, 2}=2 L^{\prime}\left(\left\|e^1(z)\right\|^2+\left\|e^2(z)\right\|^2 + \left\|e^3(z)\right\|^2\right)$.
+Applying telescoping summation to (\ref{nabla_J_lipschitz}) and rearranging, we obtain
+\begin{equation}
+	\begin{aligned}
+		\sum_{z=0}^{Z-1} &\frac{1}{2} \eta_z\|\nabla_\theta J(\theta(z))\|^2 \leq J(\theta(Z))-J(\theta(0))-\\
+		&\qquad \sum_{z=0}^{Z-1} \eta_z \varepsilon_{z, 0}+\sum_{z=0}^{Z-1} \eta_z \varepsilon_{z, 1}+\sum_{z=0}^{Z-1} \eta_z^2 \varepsilon_{z, 2},
+	\end{aligned}
+	\label{sum_nabla_z}
+\end{equation}
+where we have used $\eta_z-2 L^{\prime} \eta_z^2=\eta_z\left(1-2 L^{\prime} \eta_z\right) \geq \frac{1}{2} \eta_z$, which holds because $\eta_z \leq \eta \leq \frac{1}{4 L^{\prime}}$. Subsequently, we will derive the range of values for each term on the right-hand side of (\ref{sum_nabla_z}). 
+
+For any $\theta$ we have $\max (\| \tilde{\nabla}_{\theta} J(\theta)\|, \|g_{\theta}\|, \|h_{\theta}\|, \| \nabla_{\theta} J(\theta)\|) \leq \frac{2R_{\max}L}{1-\gamma}$. Therefore,  $\varepsilon_{z, 2} = 2 L^{\prime}(\left\|e^1(z)\right\|^2+\left\|e^2(z)\right\|^2 + \left\|e^3(z)\right\|^2) \leq \frac{96 R_{\max}^2 L' L^2}{(1-\gamma)^2}$.
+
+At each iteration $z$, let the rollout batch be generated by executing the current policy $\pi_{\theta(z)}$ with independent random seeds, and the resulting policy-gradient estimator is conditionally unbiased given $\theta(z)$ (cf.~\cite{qu2020scalable}). Then, $\eta_z\left\langle\nabla_\theta J(\theta(z)), e^2(z)\right\rangle$ is a martingale difference sequence with respect to samples in the iterations $0$ to $z$. Moreover, $|\eta_z\left\langle\nabla_\theta J(\theta(z)), e^2(z)\right\rangle| \leq \eta_z \frac{8R_{\max}^2L^2}{(1-\gamma)^2}$. Therefore, by the Azuma-Hoeffding bound \cite{chung2006concentration}, with probability at least $1- \delta $, 
+\begin{equation}
+	\left|\sum_{z=0}^{Z-1} \eta_z\left\langle\nabla_\theta J(\theta(z)), e^2(z)\right\rangle\right| \leq \frac{8R_{\max}^2L^2}{(1-\gamma)^2} \sqrt{2 \sum_{z=0}^{Z-1} \eta_z^2 \log \frac{2}{\delta}}.
+\end{equation}
+
+Based on Lemma~1, we additionally define the truncation mapping $\phi_i(s_t)\triangleq s_{\mathcal{M}_{i,t}^{\kappa},t}$. 
+\cite{lin2021multi} provide a finite-time sup-norm bound for TD(0)-trained neighborhood critic $V_{\omega_{i}}(\phi_i(s))$ under state aggregation. 
+Specialized to our mapping $\phi_i$, for any $s$, with probability at least $1-\delta$,
+\begin{equation}
+	| V_{\omega_{i}}(\phi_i(s)) - V_{i,\pi_{\theta(z)}}(s)|
+	\le \varepsilon_{\mathrm{stat}}(T,\delta) + \frac{\zeta_i}{1-\gamma},
+	\label{eq:V_lin}
+\end{equation}
+where $\varepsilon_{\mathrm{stat}}(T,\delta)=\mathcal{O}\!\left(\frac{1}{\sqrt{T}}+\frac{1}{T}\right)$ is the finite-sample statistical error for a rollout length $T$, and $\zeta_i \triangleq \sup_{\phi_i(s)=\phi_i(s')}\big|V_{i,\pi_{\theta(z)}}(s)-V_{i,\pi_{\theta(z)}}(s')\big|$.
+
+
+For the one-step TD advantage estimator $\hat A_i(\tau)=R_{i,\tau}+\gamma V_{\omega_{i}}(\phi_i(s_{\tau+1}))-V_{\omega_{i}}(\phi_i(s_\tau))$, define the value estimation error $\Delta V_i(s)\triangleq V_{\omega_i}(\phi_i(s)) - V_{i,\pi_{\theta(z)}}(s)$.
+Then
+\begin{equation}
+	\begin{aligned}
+		\big|\hat A_i(\tau)-&A_{i,\pi_{\theta(z)}}(s_\tau,a_\tau)\big|=\big|\gamma\Delta V_i(s_{\tau+1})-\Delta V_i(s_\tau)\big|\\
+		&\le (1+\gamma)\|\Delta V_i\|_\infty \\
+		&\le (1+\gamma)\left(\varepsilon_{\mathrm{stat}}(T,\delta)+\frac{\zeta_i}{1-\gamma}\right),
+	\end{aligned}
+	\label{eq:A_from_V}
+\end{equation}
+where the last inequality follows from \eqref{eq:V_lin}.
+
+Moreover, Appendix~A implies $\sup_s |V_{i,\pi}(s)-V_{i,\pi}(\phi_i(s))|\le \frac{R_{\max}}{1-\gamma}\gamma^\kappa$ (cf. (\ref{eq:Vi_trunc_bound})), hence
+$\zeta_i \le \frac{2R_{\max}}{1-\gamma}\gamma^\kappa$.
+Since $\varepsilon_{\mathrm{stat}}(T,\delta)$ decays with $T$, for any $\ell>0$ one can choose $T$ large enough such that
+$\varepsilon_{\mathrm{stat}}(T,\delta)\le \ell\cdot \frac{\zeta_i}{1-\gamma}$, and thus
+\begin{equation}
+	\big|\hat A_i(\tau)-A_{i,\pi_{\theta(z)}}(s_\tau,a_\tau)\big|
+	\le \frac{2(1+\gamma)(1+\ell)R_{\max}}{(1-\gamma)^2}\gamma^\kappa.
+	\label{eq:A_lin_final}
+\end{equation}
+So, we have
+\begin{equation}
+	\begin{aligned}
+		&\| \tilde{\nabla}_{\theta_i} J(\theta(z))-g_{\theta_i}(z) \| \\
+		&\leq \hat{\mathbb{E}}_{\tau\in\mathcal{B}_i^z}\biggl[\textstyle\frac{1}{M}\sum\limits_{j\in \mathcal{C}_i^{(z)}} [\hat{A}_{j}(\tau) - A_{j, \pi_{\theta(z)}}(s_\tau,a_\tau)]\\
+		&\qquad\qquad\qquad\qquad\qquad\qquad\nabla_{\theta_i}  \log \pi_{\theta_i(z)}(a_{i,\tau} \mid s_{i,\tau})\biggr] \\
+		&\le \frac{|\mathcal{C}_i^{(z)}|}{M}\,L_i \cdot 
+		\frac{2(1+\gamma)(1+\ell)R_{\max}}{(1-\gamma)^2}\gamma^\kappa\\
+		&\le L_i \cdot 
+		\frac{2(1+\gamma)(1+\ell)R_{\max}}{(1-\gamma)^2}\gamma^\kappa.
+	\end{aligned}
+\end{equation}
+Hence for the stacked vector, $\| \tilde{\nabla}_{\theta} J(\theta(z))-g_{\theta}(z) \| \leq L \cdot 
+\frac{2(1+\gamma)(1+\ell)R_{\max}}{(1-\gamma)^2}\gamma^\kappa$.
+Next we bound the disconnection bias term.
+\begin{equation}
+	\begin{aligned}
+		&\| h_{\theta_i}(z)-\nabla_{\theta_i}J(\theta(z))\| \\
+		&=\mathbb E\!\left[\frac{1}{M}\sum_{j\notin\mathcal C_i^{(z)}}A_{j,\pi_{\theta(z)}}(s,a)\nabla_{\theta_i}\log\pi_{\theta_i(z)}(a_i\mid s_i)\right]\\
+		&\leq \left(1-\frac{|\mathcal C_i^{(z)}|}{M}\right) \frac{2R_{\max}}{1-\gamma} L_i.
+	\end{aligned}
+\end{equation}
+Consequently, $\| h_{\theta}(z)-\nabla_{\theta}J(\theta(z))\| \leq (1-\frac{|\mathcal C_{\min}^{(z)}|}{M}) \frac{2R_{\max}}{1-\gamma} L$, where $|\mathcal C_{\min}^{(z)}|\triangleq \min_i |\mathcal C_i^{(z)}|$.
+
+Now we go back to (\ref{sum_nabla_z}) to obtain
+\begin{equation}
+	\begin{aligned}
+		& \frac{\sum_{z=0}^{Z-1} \eta_z\|\nabla_\theta J(\theta(z))\|^2}{\sum_{z=0}^{Z-1} \eta_z} \\
+		& \leq \frac{2(J(\theta(Z))-J(\theta(0)))+
+			\frac{16R_{\max}^2L^2}{(1-\gamma)^2} \sqrt{2 \sum_{z=0}^{Z-1} \eta_z^2 \log \frac{2}{\delta}}}
+		{\sum_{z=0}^{Z-1} \eta_z}\\
+		&\quad+\frac{\frac{192R_{\max}^2L' L^2}{(1-\gamma)^2} \sum_{z=1}^{Z-1} \eta_z^2}{\sum_{z=0}^{Z-1} \eta_z}\\
+		&+\frac{8R_{\max}^2 L^2}{(1-\gamma)^2}\left(\frac{(1+\gamma)(1+\ell)}{1-\gamma}\gamma^\kappa +  1-\frac{|\mathcal{C}_{min}|}{M}\right),
+	\end{aligned}
+\end{equation}
+where $|\mathcal{C}_{min}| \triangleq \min_z |\mathcal C_{\min}^{(z)}|$.
+
+Since $\eta_z=\frac{\eta}{\sqrt{z+1}}$, we have $\sum_{z=0}^{Z-1} \eta_z > 2 \eta(\sqrt{Z+1}-1) \geq \eta \sqrt{Z+1}$ and $\sum_{z=0}^{Z-1} \eta_z^2 < \eta^2(1+\log Z)<2 \eta^2 \log Z$ (using $Z \geq 3$). Furthermore, we use the bound $\left|J(\theta(z))\right| \leq \frac{R_{\max}}{1-\gamma}$. Combining these results, we obtain with probability $1-\delta$:
+\begin{equation}
+	\begin{aligned}
+		&\frac{\sum_{z=0}^{Z-1} \eta_z\|\nabla_\theta J(\theta(z))\|^2}{\sum_{z=0}^{Z-1} \eta_z} \\
+		&\leq \frac{\frac{4 R_{\max}}{\eta(1-\gamma)}+\frac{32 R_{\max}^2 L^2}{(1-\gamma)^2} \sqrt{\log Z \log \frac{2}{\delta}} + \frac{384R_{\max}^2L' L^2}{(1-\gamma)^2} \eta \log Z}{\sqrt{Z+1}}\\
+		&\quad +\frac{8R_{\max}^2 L^2}{(1-\gamma)^2}\left(\frac{(1+\gamma)(1+\ell)}{1-\gamma}\gamma^\kappa +  1-\frac{|\mathcal{C}_{min}|}{M}\right).
+	\end{aligned}
+	\label{final_result}
+\end{equation}
+The first term decays to $0$ at rate $\tilde{\mathcal O}(1/\sqrt Z)$. 
+The remaining term forms a bias floor, which we denote by $\varepsilon_\kappa$, caused by (i) truncation/aggregation in the local advantage learning, yielding the exponentially decaying $\gamma^\kappa$ term, and (ii) averaging advantages only within a hovering-time communication component, captured by $1-\frac{|\mathcal C_{\min}|}{M}$. 
+Since $\kappa=\lfloor d_{\mathrm{com}}/L_1\rfloor$ with $L_1=2d_{\mathrm{cov}}+d_{\max}+d^{MD}_{\max}$, increasing $d_{\mathrm{com}}$ enlarges the critic’s information scope and weakly increases $|\mathcal C_{\min}|$, so $\varepsilon_\kappa$ decreases with $\kappa$ and the disconnection bias vanishes when the communication graph is connected ($|\mathcal C_{\min}|=M$). 
+Therefore, our method finds an $\mathcal O(\gamma^\kappa)$-approximate stationary point in the connected regime, consistent with the convergence style in \cite{qu2020scalable}.
+
+}
+
+
+
+\vfill
+
+\end{document}
+
+
